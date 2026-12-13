@@ -387,7 +387,7 @@ function PollQuestionView({ poll, question, number, picked, canPick, bar, partic
             >
               {o.images.length > 0 && (
                 <div className="pt-2.5 px-2.5">
-                  <PollPhotos images={o.images} size={photo} label={name} />
+                  <PollPhotos images={o.images} captions={o.captions} size={photo} label={name} />
                 </div>
               )}
               <button

@@ -13,7 +13,10 @@ export const POLL_LIMITS = {
   questionsPerPost: 5,
   minOptions: 2,
   maxOptions: 20,
-  maxImages: 10,
+  maxImages: 20,
+  /** 사진 20장·설명이 들어간 SQL 을 아직 적용하지 않은 동안 */
+  maxImagesOld: 10,
+  captionChars: 200,
   questionChars: 200,
   optionChars: 100,
 } as const
@@ -41,6 +44,8 @@ export interface PollOption {
   id: string
   html: string
   images: string[]
+  /** 사진별 설명 (선택). 사진 주소 → 글 */
+  captions?: Record<string, string>
 }
 
 export interface PollQuestion {
@@ -97,6 +102,8 @@ export interface PollView extends PollDraft {
 
 export interface PollCaps {
   canEvent: boolean
+  /** 사진 20장과 사진별 설명을 쓸 수 있는지 */
+  canCaption: boolean
 }
 
 // ---------------------------------------------------------------------
@@ -174,10 +181,13 @@ const normalizeDraft = (raw: unknown): PollDraft | null => {
       html: asText(q.html),
       options: asArray(q.options).map((entry) => {
         const o = asObject(entry)
+        const images = asArray(o.images).filter((src): src is string => typeof src === 'string' && /^https?:\/\//i.test(src))
+        const captions = Object.entries(asObject(o.captions)).filter((c): c is [string, string] => typeof c[1] === 'string' && images.includes(c[0]))
         return {
           id: asText(o.id),
           html: asText(o.html),
-          images: asArray(o.images).filter((src): src is string => typeof src === 'string' && /^https?:\/\//i.test(src)),
+          images,
+          ...(captions.length > 0 && { captions: Object.fromEntries(captions) }),
         }
       }),
     }
@@ -349,7 +359,10 @@ const mapView = (data: unknown): PollView => {
 
 /** 투표 기능 사용 가능 여부. SQL 미적용이거나 실패하면 null */
 export const fetchPollCaps = async (): Promise<PollCaps | null> => {
-  const result = await callRpc('sfa_poll_caps', {}, (data) => ({ canEvent: asObject(data).can_event === true }))
+  const result = await callRpc('sfa_poll_caps', {}, (data) => ({
+    canEvent: asObject(data).can_event === true,
+    canCaption: Number(asObject(data).version) >= 2,
+  }))
   return result.ok ? result.data : null
 }
 

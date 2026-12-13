@@ -16,7 +16,15 @@ const SIZE_CLASS: Record<PollPhotoSize, string> = {
 /** 가로로 넘기는 칸에서 지금 보이는 번호 */
 const indexOfScroll = (el: HTMLElement) => (el.clientWidth ? Math.round(el.scrollLeft / el.clientWidth) : 0)
 
-export default function PollPhotos({ images, size, label }: { images: string[]; size: PollPhotoSize; label: string }) {
+interface PollPhotosProps {
+  images: string[]
+  /** 사진별 설명 (사진 주소 → 글) */
+  captions?: Record<string, string>
+  size: PollPhotoSize
+  label: string
+}
+
+export default function PollPhotos({ images, captions = {}, size, label }: PollPhotosProps) {
   const trackRef = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(0)
   const [openAt, setOpenAt] = useState<number | null>(null)
@@ -28,49 +36,74 @@ export default function PollPhotos({ images, size, label }: { images: string[]; 
   }
 
   return (
-    <div className={`relative mx-auto max-w-full ${SIZE_CLASS[size]}`}>
-      <div
-        ref={trackRef}
-        onScroll={(e) => setIndex(indexOfScroll(e.currentTarget))}
-        className="flex aspect-square overflow-x-auto overscroll-x-contain snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {images.map((src, i) => (
-          <button
-            key={`${i}-${src}`}
-            type="button"
-            onClick={() => setOpenAt(i)}
-            aria-label={`${label} 사진 ${i + 1} 크게 보기`}
-            className="relative w-full h-full shrink-0 snap-center snap-always bg-current/5"
-          >
-            <img src={src} alt={`${label} 사진 ${i + 1}`} loading="lazy" decoding="async" className="block w-full h-full object-cover !my-0 !rounded-none" />
-          </button>
-        ))}
+    <div className={`mx-auto max-w-full ${SIZE_CLASS[size]}`}>
+      <div className="relative">
+        <div
+          ref={trackRef}
+          onScroll={(e) => setIndex(indexOfScroll(e.currentTarget))}
+          className="flex aspect-square overflow-x-auto overscroll-x-contain snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {images.map((src, i) => (
+            <button
+              key={`${i}-${src}`}
+              type="button"
+              onClick={() => setOpenAt(i)}
+              aria-label={`${label} 사진 ${i + 1} 크게 보기`}
+              className="relative w-full h-full shrink-0 snap-center snap-always bg-current/5"
+            >
+              <img src={src} alt={`${label} 사진 ${i + 1}`} loading="lazy" decoding="async" className="block w-full h-full object-cover !my-0 !rounded-none" />
+            </button>
+          ))}
+        </div>
+
+        {images.length > 1 && (
+          <>
+            <span className="absolute top-2 right-2 px-2 py-0.5 text-[11px] font-bold bg-black/65 text-white pointer-events-none">
+              {index + 1}/{images.length}
+            </span>
+            {index > 0 && (
+              <button type="button" onClick={() => move(index - 1)} aria-label="이전 사진" className="absolute left-1.5 top-1/2 -translate-y-1/2 p-2 bg-black/55 hover:bg-black/75 text-white">
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            )}
+            {index < images.length - 1 && (
+              <button type="button" onClick={() => move(index + 1)} aria-label="다음 사진" className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 bg-black/55 hover:bg-black/75 text-white">
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
+          </>
+        )}
       </div>
 
-      {images.length > 1 && (
-        <>
-          <span className="absolute top-2 right-2 px-2 py-0.5 text-[11px] font-bold bg-black/65 text-white pointer-events-none">
-            {index + 1}/{images.length}
-          </span>
-          {index > 0 && (
-            <button type="button" onClick={() => move(index - 1)} aria-label="이전 사진" className="absolute left-1.5 top-1/2 -translate-y-1/2 p-2 bg-black/55 hover:bg-black/75 text-white">
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-          )}
-          {index < images.length - 1 && (
-            <button type="button" onClick={() => move(index + 1)} aria-label="다음 사진" className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 bg-black/55 hover:bg-black/75 text-white">
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          )}
-        </>
+      {/* 설명을 한 칸에 겹쳐 두고 지금 사진 것만 보임 → 사진을 넘겨도 아래 내용이 들썩이지 않음 */}
+      {images.some((src) => captions[src]) && (
+        <div className="grid mt-1.5">
+          {images.map((src, i) => (
+            <p
+              key={`${i}-${src}`}
+              aria-hidden={i !== index}
+              className={`[grid-area:1/1] !mb-0 !text-xs !min-h-0 leading-relaxed text-center break-words whitespace-pre-line line-clamp-3 ${i === index ? '' : 'invisible'}`}
+            >
+              {captions[src]}
+            </p>
+          ))}
+        </div>
       )}
 
-      {openAt !== null && <PhotoViewer images={images} start={openAt} label={label} onClose={() => setOpenAt(null)} />}
+      {openAt !== null && <PhotoViewer images={images} captions={captions} start={openAt} label={label} onClose={() => setOpenAt(null)} />}
     </div>
   )
 }
 
-function PhotoViewer({ images, start, label, onClose }: { images: string[]; start: number; label: string; onClose: () => void }) {
+interface PhotoViewerProps {
+  images: string[]
+  captions: Record<string, string>
+  start: number
+  label: string
+  onClose: () => void
+}
+
+function PhotoViewer({ images, captions, start, label, onClose }: PhotoViewerProps) {
   const trackRef = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(start)
   // 화면보다 큰 사진을 실제 크기로 보고 끌어서 둘러보기
@@ -121,6 +154,12 @@ function PhotoViewer({ images, start, label, onClose }: { images: string[]; star
           </div>
         ))}
       </div>
+
+      {!actualSize && captions[images[index]] && (
+        <p className="absolute bottom-0 inset-x-0 max-h-[30%] overflow-y-auto px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-black/75 text-white text-sm leading-relaxed text-center break-words whitespace-pre-line">
+          {captions[images[index]]}
+        </p>
+      )}
 
       {actualSize && (
         <div className="absolute inset-0 overflow-auto overscroll-contain bg-black flex">

@@ -212,6 +212,9 @@ declare
   q jsonb;
   o jsonb;
   img jsonb;
+  v_caps jsonb;
+  v_url text;
+  v_text text;
 begin
   if jsonb_typeof(p_questions) is distinct from 'array' then
     raise exception 'SFA_POLL_INVALID: 문항 정보가 올바르지 않습니다.';
@@ -244,8 +247,8 @@ begin
 
       v_imgs := '[]'::jsonb;
       if jsonb_typeof(o -> 'images') = 'array' then
-        if jsonb_array_length(o -> 'images') > 10 then
-          raise exception 'SFA_POLL_INVALID: 사진은 선택지마다 10장까지입니다.';
+        if jsonb_array_length(o -> 'images') > 20 then
+          raise exception 'SFA_POLL_INVALID: 사진은 선택지마다 20장까지입니다.';
         end if;
         for img in select value from jsonb_array_elements(o -> 'images') loop
           if jsonb_typeof(img) <> 'string' or (img #>> '{}') !~ '^https://[^[:space:]<>"'']+$' or length(img #>> '{}') > 1000 then
@@ -255,11 +258,28 @@ begin
         end loop;
       end if;
 
+      -- 사진별 설명 {사진 주소: 글}. 있을 때만 저장 (설명이 없던 예전 투표와 모양이 같아야 잠금 검사를 통과함)
+      v_caps := '{}'::jsonb;
+      if jsonb_typeof(o -> 'captions') = 'object' then
+        for v_url, v_text in select key, btrim(value) from jsonb_each_text(o -> 'captions') loop
+          if v_text is null or v_text = '' or not v_imgs ? v_url then
+            continue;
+          end if;
+          if char_length(v_text) > 200 then
+            raise exception 'SFA_POLL_INVALID: 사진 설명은 200자까지 쓸 수 있습니다.';
+          end if;
+          v_caps := v_caps || jsonb_build_object(v_url, v_text);
+        end loop;
+      end if;
+
       if public.sfa_poll_text_length(o ->> 'html') > 100 or length(coalesce(o ->> 'html', '')) > 8000
          or (public.sfa_poll_text_length(o ->> 'html') = 0 and jsonb_array_length(v_imgs) = 0) then
         raise exception 'SFA_POLL_INVALID: 선택지는 글(100자 이하)이나 사진이 있어야 합니다.';
       end if;
-      v_opts := v_opts || jsonb_build_array(jsonb_build_object('id', o ->> 'id', 'html', coalesce(o ->> 'html', ''), 'images', v_imgs));
+      v_opts := v_opts || jsonb_build_array(
+        jsonb_build_object('id', o ->> 'id', 'html', coalesce(o ->> 'html', ''), 'images', v_imgs)
+        || case when v_caps = '{}'::jsonb then '{}'::jsonb else jsonb_build_object('captions', v_caps) end
+      );
     end loop;
     v_out := v_out || jsonb_build_array(jsonb_build_object('id', q ->> 'id', 'html', q ->> 'html', 'options', v_opts));
   end loop;
@@ -461,7 +481,7 @@ $$;
 -- 3. 사이트에서 부르는 함수
 -- ---------------------------------------------------------------------
 
--- 투표 기능을 쓸 수 있는지 (이 함수가 없으면 [투표] 버튼을 숨김)
+-- 투표 기능을 쓸 수 있는지 (이 함수가 없으면 [투표] 버튼을 숨김). version 2 = 사진 20장·사진별 설명
 create or replace function public.sfa_poll_caps()
 returns jsonb
 language sql
@@ -469,7 +489,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select jsonb_build_object('version', 1, 'can_event', public.sfa_is_senior_admin());
+  select jsonb_build_object('version', 2, 'can_event', public.sfa_is_senior_admin());
 $$;
 
 -- 글과 투표를 한 번에 저장 (중간에 실패하면 둘 다 저장되지 않음). 돌려주는 값 = 글 id

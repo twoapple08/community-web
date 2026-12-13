@@ -2,7 +2,7 @@
 
 // 투표 만들기·수정 창: 내용 / 규칙 / 꾸미기 탭 + 항상 보이는 미리보기 (PC·휴대폰 폭 전환)
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ImagePlus, Loader2, Lock, Monitor, Plus, Smartphone, Trash2, X } from 'lucide-react'
 import ColorWheel from '@/components/editor/ColorWheel'
@@ -54,19 +54,31 @@ const uploadPollImage = async (original: File): Promise<string> => {
   return url
 }
 
+const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files')
+
+/** 사진을 지우면 그 사진의 설명도 같이 지움 */
+const removeImage = (o: PollOption, index: number): PollOption => {
+  const captions = { ...o.captions }
+  delete captions[o.images[index]]
+  return { ...o, images: o.images.filter((_, n) => n !== index), captions }
+}
+
 interface PollBuilderProps {
   initial: PollDraft
   isNew: boolean
   /** 이 투표에 넣을 수 있는 문항 수 (글 하나에 합계 5개) */
   maxQuestions: number
+  /** 사진 20장·사진별 설명을 쓸 수 있는지 (SQL 적용 여부) */
+  canCaption: boolean
   /** 입력할 때마다 (자동 임시 저장용) */
   onDraftChange?: (draft: PollDraft) => void
   onSave: (draft: PollDraft) => void
   onClose: () => void
 }
 
-export default function PollBuilder({ initial, isNew, maxQuestions, onDraftChange, onSave, onClose }: PollBuilderProps) {
+export default function PollBuilder({ initial, isNew, maxQuestions, canCaption, onDraftChange, onSave, onClose }: PollBuilderProps) {
   const [draft, setDraft] = useState(initial)
+  const maxImages = canCaption ? POLL_LIMITS.maxImages : POLL_LIMITS.maxImagesOld
   const locked = Boolean(draft.locked || draft.closed)
   const [tab, setTab] = useState<TabKey>(locked ? 'style' : 'content')
   // 지금 글을 입력 중인 칸 (질문 id 또는 선택지 id). 에디터는 이 칸에만 띄움 → 선택지가 많아도 가벼움
@@ -101,21 +113,29 @@ export default function PollBuilder({ initial, isNew, maxQuestions, onDraftChang
     patchQuestion(qid, (q) => ({ ...q, options: q.options.map((o) => (o.id === oid ? fn(o) : o)) }))
 
   const addImages = async (qid: string, option: PollOption, files: File[]) => {
-    const room = POLL_LIMITS.maxImages - option.images.length
-    if (files.length > room) setNotice(`사진은 선택지마다 ${POLL_LIMITS.maxImages}장까지입니다. 앞에서부터 ${room}장만 넣습니다.`)
+    const room = Math.max(0, maxImages - option.images.length)
+    if (files.length > room) setNotice(`사진은 선택지마다 ${maxImages}장까지입니다.${room > 0 ? ` 앞에서부터 ${room}장만 넣습니다.` : ''}`)
+    if (room === 0) return
     let failed = 0
     setUploading((n) => n + 1)
     // 고른 순서대로 들어가도록 한 장씩
     for (const original of files.slice(0, room)) {
       try {
         const url = await uploadPollImage(original)
-        patchOption(qid, option.id, (o) => (o.images.length < POLL_LIMITS.maxImages ? { ...o, images: [...o.images, url] } : o))
+        patchOption(qid, option.id, (o) => (o.images.length < maxImages ? { ...o, images: [...o.images, url] } : o))
       } catch {
         failed += 1
       }
     }
     setUploading((n) => n - 1)
     if (failed > 0) setNotice(`사진 ${failed}장을 올리지 못했습니다. 연결을 확인하고 다시 넣어 주세요.`)
+  }
+
+  /** 끌어다 놓은 파일 중 사진만 넣음 */
+  const dropImages = (qid: string, option: PollOption, files: File[]) => {
+    const photos = files.filter((file) => file.type.startsWith('image/'))
+    if (photos.length < files.length) setNotice('사진 파일만 넣을 수 있습니다.')
+    if (photos.length > 0) void addImages(qid, option, photos)
   }
 
   const save = () => {
@@ -130,7 +150,21 @@ export default function PollBuilder({ initial, isNew, maxQuestions, onDraftChang
   const requestClose = () => (draft === initial ? onClose() : setAskClose(true))
 
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="투표 만들기" className="fixed inset-0 z-[10800] flex flex-col bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="투표 만들기"
+      // 선택지 칸을 빗나가 놓아도 브라우저가 사진 파일을 열면서 화면을 떠나지 않게
+      onDragOver={(e) => {
+        if (hasFiles(e)) e.preventDefault()
+      }}
+      onDrop={(e) => {
+        if (!hasFiles(e)) return
+        e.preventDefault()
+        if (!locked) setNotice('사진은 [내용] 탭의 선택지 칸 위에 놓아 주세요.')
+      }}
+      className="fixed inset-0 z-[10800] flex flex-col bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white"
+    >
       <header className="shrink-0 flex items-center justify-between gap-2 px-4 py-2.5 border-b-2 border-zinc-900 dark:border-white">
         <h2 className="text-sm font-black min-w-0 truncate">
           {draft.kind === 'event' ? '이벤트 투표' : '일반 투표'} {isNew ? '만들기' : '수정'}
@@ -190,11 +224,14 @@ export default function PollBuilder({ initial, isNew, maxQuestions, onDraftChang
                     question={q}
                     title={draft.kind === 'event' ? `문항 ${qi + 1}` : '질문'}
                     locked={locked}
+                    maxImages={maxImages}
+                    canCaption={canCaption}
                     activeField={activeField}
                     setActiveField={setActiveField}
                     onChange={(fn) => patchQuestion(q.id, fn)}
                     onChangeOption={(oid, fn) => patchOption(q.id, oid, fn)}
                     onAddImages={(o, files) => void addImages(q.id, o, files)}
+                    onDropImages={(o, files) => dropImages(q.id, o, files)}
                     onRemove={draft.questions.length > 1 ? () => patch({ questions: draft.questions.filter((x) => x.id !== q.id) }) : undefined}
                   />
                 ))}
@@ -358,18 +395,23 @@ function TextField({ id, html, placeholder, maxChars, locked, activeField, setAc
   )
 }
 
-function QuestionForm({ question, title, locked, activeField, setActiveField, onChange, onChangeOption, onAddImages, onRemove }: {
+function QuestionForm({ question, title, locked, maxImages, canCaption, activeField, setActiveField, onChange, onChangeOption, onAddImages, onDropImages, onRemove }: {
   question: PollQuestion
   title: string
   locked: boolean
+  maxImages: number
+  canCaption: boolean
   activeField: string | null
   setActiveField: (id: string | null) => void
   onChange: (fn: (q: PollQuestion) => PollQuestion) => void
   onChangeOption: (optionId: string, fn: (o: PollOption) => PollOption) => void
   onAddImages: (option: PollOption, files: File[]) => void
+  onDropImages: (option: PollOption, files: File[]) => void
   onRemove?: () => void
 }) {
   const { options } = question
+  // 지금 파일을 끌고 올라온 선택지
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
   const iconButton = 'min-w-9 min-h-9 flex items-center justify-center hover:bg-zinc-200 dark:hover:bg-zinc-800 disabled:opacity-30'
 
   return (
@@ -398,7 +440,24 @@ function QuestionForm({ question, title, locked, activeField, setActiveField, on
       </h4>
       <ul className="space-y-2.5">
         {options.map((o, i) => (
-          <li key={o.id} className="p-2.5 space-y-2 border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/50">
+          <li
+            key={o.id}
+            onDragOver={(e) => {
+              if (!locked && hasFiles(e)) setDropTarget(o.id)
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null)
+            }}
+            // 글 입력칸 위에 놓아도 에디터가 먼저 처리하지 않도록 capture 단계에서 받음
+            onDropCapture={(e) => {
+              if (locked || !hasFiles(e)) return
+              e.preventDefault()
+              e.stopPropagation()
+              setDropTarget(null)
+              onDropImages(o, Array.from(e.dataTransfer.files))
+            }}
+            className={`p-2.5 space-y-2 border bg-zinc-50 dark:bg-zinc-900/50 ${dropTarget === o.id ? 'border-blue-600 outline-2 outline-dashed outline-blue-600' : 'border-zinc-300 dark:border-zinc-700'}`}
+          >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400">{i + 1}번</span>
               <div className="flex">
@@ -422,7 +481,7 @@ function QuestionForm({ question, title, locked, activeField, setActiveField, on
             <TextField
               id={o.id}
               html={o.html}
-              placeholder={o.images.length > 0 ? '설명 (없어도 됩니다)' : '선택지를 입력하세요'}
+              placeholder={o.images.length > 0 ? '선택지 글 (없어도 됩니다)' : '선택지를 입력하세요'}
               maxChars={POLL_LIMITS.optionChars}
               locked={locked}
               activeField={activeField}
@@ -432,39 +491,53 @@ function QuestionForm({ question, title, locked, activeField, setActiveField, on
             {o.images.length > 0 && (
               <ul className="flex gap-2 overflow-x-auto pb-1">
                 {o.images.map((src, k) => (
-                  <li key={`${k}-${src}`} className="shrink-0 w-24">
-                    <img src={src} alt={`${i + 1}번 선택지 사진 ${k + 1}`} loading="lazy" decoding="async" className="w-24 h-24 object-cover border border-zinc-300 dark:border-zinc-700" />
+                  <li key={`${k}-${src}`} className={`shrink-0 ${canCaption ? 'w-36' : 'w-24'}`}>
+                    <img src={src} alt={`${i + 1}번 선택지 사진 ${k + 1}`} loading="lazy" decoding="async" className="w-full aspect-square object-cover border border-zinc-300 dark:border-zinc-700" />
                     <div className="flex justify-between">
                       <button type="button" aria-label={`사진 ${k + 1} 앞으로`} disabled={k === 0} onClick={() => onChangeOption(o.id, (x) => ({ ...x, images: move(x.images, k, k - 1) }))} className="p-2 disabled:opacity-30">
                         <ArrowLeft className="w-4 h-4" />
                       </button>
-                      <button type="button" aria-label={`사진 ${k + 1} 삭제`} onClick={() => onChangeOption(o.id, (x) => ({ ...x, images: x.images.filter((_, n) => n !== k) }))} className="p-2 text-red-600 dark:text-red-400">
+                      <button type="button" aria-label={`사진 ${k + 1} 삭제`} onClick={() => onChangeOption(o.id, (x) => removeImage(x, k))} className="p-2 text-red-600 dark:text-red-400">
                         <Trash2 className="w-4 h-4" />
                       </button>
                       <button type="button" aria-label={`사진 ${k + 1} 뒤로`} disabled={k === o.images.length - 1} onClick={() => onChangeOption(o.id, (x) => ({ ...x, images: move(x.images, k, k + 1) }))} className="p-2 disabled:opacity-30">
                         <ArrowRight className="w-4 h-4" />
                       </button>
                     </div>
+                    {canCaption && (
+                      <textarea
+                        aria-label={`${i + 1}번 선택지 사진 ${k + 1} 설명`}
+                        value={o.captions?.[src] ?? ''}
+                        onChange={(e) => onChangeOption(o.id, (x) => ({ ...x, captions: { ...x.captions, [src]: e.target.value } }))}
+                        maxLength={POLL_LIMITS.captionChars}
+                        rows={2}
+                        placeholder="사진 설명 (선택)"
+                        className={`block w-full px-2 py-1.5 text-xs resize-none placeholder:text-zinc-500 dark:placeholder:text-zinc-400 ${inputBox}`}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
             )}
-            {o.images.length < POLL_LIMITS.maxImages && (
-              <label className={`${smallButton} inline-flex items-center gap-1.5 ${locked ? 'pointer-events-none' : 'cursor-pointer'}`}>
-                <ImagePlus className="w-4 h-4" />
-                사진 추가 ({o.images.length}/{POLL_LIMITS.maxImages})
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="sr-only"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? [])
-                    e.target.value = ''
-                    if (files.length > 0) onAddImages(o, files)
-                  }}
-                />
-              </label>
+            {o.images.length < maxImages && (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <label className={`${smallButton} inline-flex items-center gap-1.5 ${locked ? 'pointer-events-none' : 'cursor-pointer'}`}>
+                  <ImagePlus className="w-4 h-4" />
+                  사진 추가 ({o.images.length}/{maxImages})
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="sr-only"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? [])
+                      e.target.value = ''
+                      if (files.length > 0) onAddImages(o, files)
+                    }}
+                  />
+                </label>
+                {!locked && <span className="hidden lg:inline text-xs text-zinc-500 dark:text-zinc-400">또는 사진 파일을 이 칸에 끌어다 놓기</span>}
+              </div>
             )}
           </li>
         ))}
