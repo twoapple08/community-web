@@ -7,7 +7,7 @@
 # =====================================================================
 set -euo pipefail
 
-BRANCH="${1:-ccr-d081b1c2-9mjot4}"
+BRANCH="${1:-twoapple08/스파커뮤}"
 
 cd "$(git rev-parse --show-toplevel)"
 

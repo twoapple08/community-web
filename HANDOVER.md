@@ -1,17 +1,20 @@
-# SFAClan 인수인계 (2026-10-11 기준, 사이트 + 앱 통합본)
+# SFAClan 인수인계 (2026-12-13 기준, 사이트 + 앱 통합본)
 
 > 사용법: 새 AI 세션에 "저장소의 HANDOVER.md 를 먼저 읽어줘" 라고 요청 (이 파일 하나로 끝. 예전 HANDOVER_APP.md 는 여기로 합침).
 
 코드 저장소: twoapple08/community-web (GitHub) / 실서버: https://www.sfaclan.com
-작업 브랜치: **ccr-d081b1c2-9mjot4** (그 전 작업은 claude/charming-ptolemy-oe6qxa). main 반영 여부는 `git log origin/main --oneline -5` 로 확인.
+작업 브랜치: **twoapple08/스파커뮤** (2026-12-13 부터 PC 의 Orca 작업 폴더. 이전 ccr-d081b1c2-9mjot4 는 여기에 합침). main 반영 여부는 `git log origin/main --oneline -5` 로 확인.
 배포 스크립트 deploy_sfaclan_update.sh 의 BRANCH 기본값도 이 브랜치.
 
-**현재 상태 (2026-10-11)**
-- 사이트: 앱 연동 코드까지 main 에 배포 완료 (main = 55e679c).
+**현재 상태 (2026-12-13)**
+- 2026-11-10: 게시글·댓글 사진/동영상을 Cloudflare R2 로 이전 (5-1번 참고). main 배포됨.
+- 2026-12-13: Next.js 16.5.1 보안 업데이트 + 앱 설정 스크립트·이 문서를 작업 브랜치에 합침. main 배포는 사용자가 직접 (배포 여부는 git log 로 확인).
+
+**앱 상태 (2026-10-11)**
+- 사이트: 앱 연동 코드까지 main 에 배포 완료 (당시 main = 55e679c).
 - 앱 설정 모두 끝남: 2026-10-10 앱 SQL 적용, GitHub Secrets 7개, Firebase(FCM), Edge Function send-push 배포·연결, 서명 키 백업.
 - 앱 빌드: 안드로이드(서명 APK, 푸시 포함)·윈도우(NSIS) 수동 빌드 성공 → Supabase 비공개 버킷 app-releases 에 업로드 완료.
 - **남은 것: 실기기 점검 (아래 9번 목록)** 과 그 결과 반영.
-- 작업 브랜치에만 있고 main 에 없는 것: codespaces-setup-push.sh 개선(DB 업데이트 자동 적용), 이 문서. 사이트·앱 동작과 무관하므로 급히 배포할 필요 없음.
 
 ## 0. AI 작업 규칙 (반드시 지킬 것)
 - 바꾸라고 한 것 외에는 화면·동작이 눈으로 보기에 완전히 똑같아야 한다. 코드는 바뀌어도 되지만 디자인/배치/문구/동작은 그대로 둔다.
@@ -36,12 +39,15 @@
 - 사이트 제작자 표기: 사과사과. 크레딧은 사용된 도구 Gemini·Claude, 도움주신 분들 시르타르 외 베타 테스터.
 
 ## 2. 기술 스택 / 인프라
-- Next.js 16.3.8 (App Router, Turbopack), React 19.2.8.
+- Next.js 16.5.1 (App Router, Turbopack), React 19.2.8.
 - Tailwind CSS v4: @import "tailwindcss", @variant dark (&:where(.dark, .dark *)). @tailwindcss/typography 와 애니메이션 플러그인은 없다. 그래서 prose 서식은 globals.css 에 직접 작성했고, animate-in / zoom-in-95 클래스는 아무 효과가 없다.
 - Supabase: PostgreSQL + RLS, Storage(posts, post-images, post-videos, comment-images, avatars), Auth(Google OAuth, PKCE), Realtime.
+- Cloudflare R2: 게시글·댓글 사진/동영상 저장 (5-1번). 프로필 사진과 앱 설치 파일은 계속 Supabase Storage.
 - TipTap v3 에디터, lucide-react 아이콘.
 - 배포: main push → Vercel 자동 배포. 다른 브랜치는 Preview 로만 배포된다.
-- 환경변수 NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY 는 Vercel 에만 있고 저장소에는 없다.
+- 환경변수는 Vercel 에만 있고 저장소에는 없다 (로컬에서 쓰려면 .env.local 에 직접 넣기, 커밋 금지. 로컬에서 쓴 글도 실서버 DB 에 저장됨).
+  - Supabase: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY
+  - R2: NEXT_PUBLIC_R2_PUBLIC_URL, R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (NEXT_PUBLIC_ 이 없는 값은 비밀)
 - 배포 명령: 작업 브랜치 이름을 바꾸면 스크립트 안의 BRANCH 기본값도 바꾸거나 첫 번째 인자로 넘긴다.
   - PC(Git Bash, 저장소 폴더): git fetch origin <브랜치> && git show origin/<브랜치>:deploy_sfaclan_update.sh | bash
   - Codespaces: 같은 명령 앞에 cd /workspaces/community-web && 를 붙인다.
@@ -59,6 +65,7 @@ src/app/
   privacy/page.tsx      개인정보처리방침 (공개 페이지)
   posts/[id]/page.tsx   옛 주소 호환
   api/link-preview/     링크 제목 조회 (SSRF 차단, 엣지 캐시)
+  api/upload-url/       R2 일회용 업로드 주소 발급 (로그인 회원만, 5-1번)
 src/components/
   AppShell.tsx          헤더(테마 토글, 글쓰기, 프로필, 관리자, 블랙, 로그아웃), 알림 빨간점·실시간, 앱 연동(로그인·OS 알림·딥링크·뒤로가기), 전역 모달, 하단 푸터
   AppClosePopup.tsx     [윈도우 앱] 창 닫기(X) 때 '완전히 닫기 / 트레이로 내리기' 직각 팝업
@@ -84,6 +91,7 @@ src/lib/
   notifications.ts 알림 조회·문구·이동 경로(resolveNotificationPath, commentAnchor) + 앱 OS 알림 문구(build*OsNotification, SQL sfa_push_build 와 같은 문구)
   appBridge.ts     앱 안인지 판별(getAppPlatform), 기본 브라우저 열기, 앱 로그인(sfaclan://auth-callback), 창 닫기 설정, 상태바, 앱 이벤트 연결
   appNotify.ts     앱 OS 알림: 권한, 안드로이드 채널, FCM 토큰 등록/해제, 앱이 떠 있는 동안 직접 감시(윈도우), 이 기기 알림 켜기/끄기
+  mediaUpload.ts   게시글·댓글 사진/동영상 업로드 (R2 우선, 실패하면 Supabase Storage)
   appIntents.ts    알림을 눌렀을 때 피드의 [신고 기록] 창 열기 요청
   roles.ts, authUrl.ts, sanitizeHtml.ts, postRoute.ts, feedStore.ts, htmlText.ts, imageCompress.ts, clipboard.ts, koreanUtils.ts, videoUtils.ts
 supabase/
@@ -93,12 +101,15 @@ supabase/
   sfaclan_reset_avatars_once.sql        (1회용) 모든 유저 프로필 사진을 기본으로 되돌림
   sfaclan_update_2026-10-08_views.sql   게시글 조회수 (여러 번 실행해도 안전)
   sfaclan_update_2026-10-10_app.sql     앱 알림·푸시·앱 다운로드 버킷 (여러 번 실행해도 안전, 8번 참고)
+  sfaclan_update_2026-11-10_r2_media.sql    (1회용) 글 속 사진 주소를 R2 로 바꿈 (5-1번)
+  sfaclan_update_2026-11-10_r2_cleanup.sql  안 쓰는 R2 파일 정리용 함수 (여러 번 실행해도 안전)
   functions/send-push/index.ts          FCM 푸시 발송 Edge Function (import 없는 한 파일. codespaces-setup-push.sh 가 배포, 대시보드 붙여넣기도 가능)
 apps/                            앱 껍데기 (사이트 빌드·타입검사·린트와 분리됨, tsconfig/eslint 에서 제외)
   assets/          앱 아이콘 원본 (make_base_icons.py 로 public/logo-community.png 에서 생성)
   android/         Capacitor 8 안드로이드 앱 (README.md 참고), scripts/codespaces-setup-*.sh = Codespaces 한 줄 설정 스크립트
   windows/         Tauri 2 윈도우 앱, NSIS 설치 프로그램 (README.md 참고)
 .github/workflows/app-android.yml, app-windows.yml   앱 빌드 (push = 확인용 빌드, 수동 실행 = 서명·업로드)
+.github/workflows/migrate-storage-to-r2.yml, r2-cleanup-unused.yml   R2 이전·정리 (수동 실행, 코드는 scripts/)
 deploy_sfaclan_update.sh         빌드 검사 후 main 배포 스크립트
 ```
 루트의 수많은 fix_*.sh, update_*.sh, project_codebase.txt 는 과거 기록이며 현재 동작에 쓰이지 않는다.
@@ -192,6 +203,17 @@ deploy_sfaclan_update.sh         빌드 검사 후 main 배포 스크립트
 - 2026-10-10 SQL: profiles.notify_admin_report/suggestion/appeal, push_tokens(+ sfa_register_push_token/sfa_unregister_push_token),
   푸시 발송 트리거 zz_sfa_push_dispatch(pg_net → Edge Function send-push), sfa_push_build(받는 사람·문구), 비공개 버킷 app-releases(제작자·최고관리자만 읽기),
   admin_notifications·site_suggestions Realtime 등록(RLS 켜진 테이블만). 자세한 내용은 7~8번.
+
+## 5-1. 사진·동영상 저장소 (Cloudflare R2, 2026-11-10)
+- 이유: Supabase Cached Egress(내려받기 트래픽) 초과. R2 는 내려받기 트래픽이 무료.
+- 업로드: 브라우저가 /api/upload-url 에서 10분짜리 일회용 주소를 받아 R2 로 직접 전송. R2 미설정·실패 시 자동으로 Supabase Storage 에 올림 (src/lib/mediaUpload.ts).
+  - 로그인 회원만 가능. 제한: 게시글 사진 20MB, 댓글 사진 10MB, 동영상 50MB. SVG 불가. 종류·크기·캐시 설정까지 서명에 포함.
+  - R2 안의 폴더 이름 = 예전 Supabase 버킷 이름 (posts, post-images, post-videos, comment-images). 파일 이름이 매번 무작위라 브라우저 캐시 1년.
+- 기존 파일 이전: Actions "Storage → R2 이전" 2026-11-10 실행 성공. 그다음 r2_media.sql 로 글 속 주소를 바꾸는 순서이며, 이 SQL 의 적용 여부는 **미확인**
+  (SQL 의 [1단계] 미리보기를 실행해서 아무것도 안 나오면 적용된 것).
+- 미사용 파일 정리: r2_cleanup.sql 을 한 번 실행한 뒤 Actions "R2 미사용 파일 정리" → preview(목록만) → move(trash/ 로 이동) / restore(되돌리기).
+  올린 지 3일 안 된 파일은 제외. 2026-12-13 까지 실행 기록 없음. trash/ 자동 삭제는 R2 수명 주기 규칙(30일 권장)을 따로 설정해야 한다.
+- 예전 Supabase Storage 원본은 주소 변경이 확인되기 전에 지우지 않는다.
 
 ## 6. 주의할 점
 - globals.css 의 전역 * transition 규칙은 @layer base 안에 있다. 레이어 밖으로 빼면 Tailwind 의 transition·duration 유틸리티가 전부 무시된다.
@@ -313,6 +335,7 @@ Codespaces 터미널에서 한 줄로 실행하는 스크립트 2개로 처리�
 
 ## 11. 남은 일 / 아이디어
 - **실기기 점검(9번) 결과 반영.**
+- R2: 글 속 주소 변경 SQL 적용 여부 확인, 미사용 파일 정리 (5-1번).
 - 고해상도 로고로 앱 아이콘 다시 만들기 (8번 '아이콘' 참고).
 - (나중에) 일반 브라우저 웹 푸시: 같은 서버 구조(push_tokens platform 'web', sfa_push_build) 재사용 가능. 지금은 하지 않기로 함.
 - (선택) 사이트가 최신 앱 버전을 알려 주고 오래된 앱이면 "새 버전 받기" 안내 (latest.json 의 version/build 활용).
