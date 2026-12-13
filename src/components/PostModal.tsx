@@ -11,6 +11,8 @@ import CommentsSection from './CommentsSection';
 import CustomPopup from './CustomPopup';
 import LinkConfirmPopup from './LinkConfirmPopup';
 import Avatar from './Avatar';
+import PollMounts, { usePostPolls } from './poll/PostPolls';
+import { preparePolls, savePostWithPolls, viewToDraft, type PollDraft } from '@/lib/polls';
 import { fetchMyRole, fetchRoleMap, isCreatorEmail } from '@/lib/roles';
 import { fetchPostByRouteNo, type FeedType } from '@/lib/postRoute';
 import { emitPostsChanged } from '@/lib/feedStore';
@@ -222,6 +224,9 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
   const [saving, setSaving] = useState(false);
+  const [editPolls, setEditPolls] = useState<PollDraft[]>([]);
+  // 수정하면서 뺀 투표에 들어 있던 참여 인원 (삭제 확인창)
+  const [pollDeleteVotes, setPollDeleteVotes] = useState<number | null>(null);
 
   const [showRequestDeleteModal, setShowRequestDeleteModal] = useState(false);
   const [deleteReasonText, setDeleteReasonText] = useState("");
@@ -359,6 +364,11 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
   // 본문 HTML 변환은 글 내용이 바뀔 때만 1회 수행 (좋아요/복사 등 다른 상태 변경 시 재계산 X)
   const renderedContent = useMemo(() => (post && mounted ? renderRichContent(post.content) : ''), [post, mounted]);
 
+  // 본문에 든 투표 (수정 중에는 자동 새로고침을 멈춤)
+  const postPolls = usePostPolls(post?.id ?? null, post?.content ?? '', currentUserId, !isEditing);
+  // 투표를 불러오지 못했으면 투표는 건드리지 않고 글만 수정
+  const canEditPolls = postPolls.status === 'none' || postPolls.status === 'ready';
+
   // post 로딩 완료 후 및 수정 완료 후 DOM 렌더링 타이밍을 확실히 보장하여 실행
   useEffect(() => {
     if (!post || loading || isEditing || !renderedContent) return;
@@ -481,8 +491,9 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
   };
 
   // 수정 저장 시 링크 타이틀을 HTML에 영구 각인하여 DB에 저장
-  const handleSaveEdit = async () => {
+  const handleSaveEdit = async (pollDeleteConfirmed = false) => {
     if (!post) return;
+    setPollDeleteVotes(null);
     if (await checkFrozen('게시글 수정을')) return;
     if (!editTitle.trim()) {
       setCustomPopup({
@@ -503,18 +514,39 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
       return;
     }
 
+    // 본문 내 카카오/디코 링크에 대해 캐시된 실제 이름을 data-embed-title 속성으로 영구 주입
+    const stampedContent = stampEmbedTitles(editContent);
+    const prepared = canEditPolls ? preparePolls(stampedContent, editPolls) : null;
+    const processedContent = prepared?.content ?? stampedContent;
+
+    const removedVotes = prepared
+      ? postPolls.polls
+          .filter((p) => !prepared.polls.some((kept) => kept.id === p.id))
+          .reduce((sum, p) => sum + p.members + p.guests, 0)
+      : 0;
+    if (removedVotes > 0 && !pollDeleteConfirmed) {
+      setPollDeleteVotes(removedVotes);
+      return;
+    }
+
     setSaving(true);
 
-    // 본문 내 카카오/디코 링크에 대해 캐시된 실제 이름을 data-embed-title 속성으로 영구 주입
-    const processedContent = stampEmbedTitles(editContent);
-
-    const { error } = await supabase
-      .from('posts')
-      .update({
-        title: editTitle.trim(),
-        content: processedContent,
-      })
-      .eq('id', post.id);
+    let error: { message: string } | null;
+    if (prepared && (prepared.polls.length > 0 || postPolls.polls.length > 0)) {
+      // 투표가 있거나 있던 글은 글과 투표를 한 번에 저장
+      const result = await savePostWithPolls(post.id, { title: editTitle.trim(), content: processedContent }, prepared.polls);
+      error = result.ok ? null : result.error;
+    } else {
+      error = (
+        await supabase
+          .from('posts')
+          .update({
+            title: editTitle.trim(),
+            content: processedContent,
+          })
+          .eq('id', post.id)
+      ).error;
+    }
 
     if (error) {
       setCustomPopup({
@@ -528,6 +560,7 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
       setPost((prev) => (prev ? { ...prev, title: editTitle.trim(), content: processedContent } : null));
       setIsEditing(false);
       setSaving(false);
+      postPolls.refresh();
       emitPostsChanged({ kind: 'refresh' });
       if (onDeleted) onDeleted();
     }
@@ -663,7 +696,11 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
                 {visiblePost && canManage && (
                   <>
                     <button
-                      onClick={() => setIsEditing(true)}
+                      onClick={() => {
+                        setEditPolls(postPolls.polls.map(viewToDraft));
+                        setIsEditing(true);
+                      }}
+                      disabled={postPolls.status === 'loading'}
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-bold text-emerald-500 border border-emerald-500/30 rounded-lg"
                     >
                       <Pencil className="w-3.5 h-3.5" />
@@ -693,7 +730,7 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
             ) : (
               <div className="flex items-center gap-2">
                 <button
-                  onClick={handleSaveEdit}
+                  onClick={() => handleSaveEdit()}
                   disabled={saving}
                   className="px-4 py-1.5 bg-emerald-600 text-white rounded-lg text-xs sm:text-sm font-bold"
                 >
@@ -738,7 +775,13 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
                 onChange={(e) => setEditTitle(e.target.value)}
                 className="w-full p-3 bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white rounded-xl text-base sm:text-lg font-bold"
               />
-              <Editor content={editContent} onChange={setEditContent} minHeight="260px" />
+              <Editor
+                content={editContent}
+                onChange={setEditContent}
+                minHeight="260px"
+                polls={editPolls}
+                onPollsChange={canEditPolls ? setEditPolls : undefined}
+              />
             </div>
           ) : (
             <div className="space-y-5">
@@ -788,6 +831,13 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
                 onClick={handleContentClick}
                 className="prose dark:prose-invert max-w-none break-words [contain:paint] text-zinc-800 dark:text-zinc-200 text-sm sm:text-base leading-relaxed [&_img]:rounded-xl [&_img]:my-3 [&_img]:cursor-pointer"
                 dangerouslySetInnerHTML={{ __html: renderedContent }}
+              />
+              <PollMounts
+                containerRef={contentContainerRef}
+                html={renderedContent}
+                state={postPolls}
+                isLoggedIn={Boolean(currentUserId)}
+                checkBlocked={() => checkFrozen('투표를')}
               />
 
               <div className="pt-4 pb-1 border-t border-zinc-100 dark:border-zinc-800 flex justify-center">
@@ -957,6 +1007,17 @@ export default function PostModal({ postId, feedType, onClose, onDeleted }: Post
           currentUserId={currentUserId}
         />
       )}
+
+      <CustomPopup
+        isOpen={pollDeleteVotes !== null}
+        type="confirm"
+        title="투표 삭제 확인"
+        message={`글에서 뺀 투표에 ${pollDeleteVotes ?? 0}명의 투표 기록이 있습니다.\n저장하면 투표와 기록이 완전히 삭제되며 되돌릴 수 없습니다.`}
+        confirmText="삭제하고 저장"
+        isDanger
+        onConfirm={() => handleSaveEdit(true)}
+        onCancel={() => setPollDeleteVotes(null)}
+      />
 
       <CustomPopup
         isOpen={customPopup.isOpen}

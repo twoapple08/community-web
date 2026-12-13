@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { sanitizeHtml } from '@/lib/sanitizeHtml'
+import PollMounts, { usePostPolls } from './poll/PostPolls'
 import { X, Trash2, RotateCcw, AlertTriangle, Loader2 } from 'lucide-react'
 
 export type ReportTargetType = 'post' | 'comment'
@@ -372,6 +373,9 @@ export default function ReportReviewModal({ target, onClose, onChanged, showAler
 
   const postContent = post?.content ?? ''
   const sanitizedContent = useMemo(() => sanitizeHtml(postContent), [postContent])
+  // 신고된 글에 든 투표 내용도 심사할 수 있게 보기 전용으로 표시
+  const postContentRef = useRef<HTMLDivElement>(null)
+  const postPolls = usePostPolls(post?.id ?? null, postContent, null, false)
 
   /** 예전 방식(SQL 미적용) 게시글 처리 */
   const runLegacyPostAction = async (action: ReviewAction, current: PostTarget): Promise<{ ok: boolean; message: string }> => {
@@ -556,7 +560,8 @@ export default function ReportReviewModal({ target, onClose, onChanged, showAler
                 </p>
                 <h2 className="text-lg font-bold text-zinc-900 dark:text-white break-words">{post.title}</h2>
                 <div className="p-4 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm leading-relaxed max-h-72 overflow-y-auto rounded-none prose dark:prose-invert max-w-none">
-                  <div className="[contain:paint]" dangerouslySetInnerHTML={{ __html: sanitizedContent }} />
+                  <div ref={postContentRef} className="[contain:paint]" dangerouslySetInnerHTML={{ __html: sanitizedContent }} />
+                  <PollMounts containerRef={postContentRef} html={sanitizedContent} state={postPolls} readonly />
                 </div>
               </div>
             )}

@@ -17,7 +17,7 @@ const createViewerKey = (): string => {
 }
 
 /** 비로그인 방문자용 브라우저 식별값 (기기별 1개, 개인정보 없음) */
-const getViewerKey = (): string | null => {
+export const getViewerKey = (): string | null => {
   try {
     let key = localStorage.getItem(VIEWER_KEY_STORAGE)
     if (!key || !/^[A-Za-z0-9-]{16,64}$/.test(key)) {

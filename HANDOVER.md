@@ -9,6 +9,7 @@
 **현재 상태 (2026-12-13)**
 - 2026-11-10: 게시글·댓글 사진/동영상을 Cloudflare R2 로 이전 (5-1번 참고). main 배포됨.
 - 2026-12-13: Next.js 16.5.1 보안 업데이트 + 앱 설정 스크립트·이 문서를 작업 브랜치에 합침. main 배포는 사용자가 직접 (배포 여부는 git log 로 확인).
+- 2026-12-13: **게시글 투표 1차** 를 작업 브랜치에 추가 (5-2번). 투표 SQL 적용과 main 배포는 사용자가 직접 → 적용·배포 여부 **미확인**.
 
 **앱 상태 (2026-10-11)**
 - 사이트: 앱 연동 코드까지 main 에 배포 완료 (당시 main = 55e679c).
@@ -79,6 +80,8 @@ src/components/
   editor/ColorStudio.tsx, ColorWheel.tsx, VerticalSlider.tsx  색 편집창
   editor/ResizableImage.ts, editor.css   이미지 8점 크기조절
   editor/EditorHelpPopup.tsx             ? 도구 설명
+  editor/textMarks.ts                    글자 서식(색·크기·글꼴·형광펜·밑줄) 마크. 본문 에디터와 투표 입력칸이 같이 씀
+  poll/            게시글 투표 (PollCard 카드, PollPhotos 사진 넘기기·확대, PollPopups 내역·마감 시간, PostPolls 게시글에 끼우기, PollBuilder 만들기 창, PollTextEditor 입력칸, PollNode 에디터용)
   UserHubModal.tsx      마이 프로필 (+ userhub/SettingsView, NotificationSettingsView, AppDownloadView, SettingsParts, MyCommentsView, CreditsPopup)
   AdminReportModal.tsx + ReportReviewModal.tsx  신고 기록·심사
   VideoThumb.tsx        목록용 동영상 첫 장면 미리보기 (재생 없음, 화면 근처에서만 로드)
@@ -92,6 +95,7 @@ src/lib/
   appBridge.ts     앱 안인지 판별(getAppPlatform), 기본 브라우저 열기, 앱 로그인(sfaclan://auth-callback), 창 닫기 설정, 상태바, 앱 이벤트 연결
   appNotify.ts     앱 OS 알림: 권한, 안드로이드 채널, FCM 토큰 등록/해제, 앱이 떠 있는 동안 직접 감시(윈도우), 이 기기 알림 켜기/끄기
   mediaUpload.ts   게시글·댓글 사진/동영상 업로드 (R2 우선, 실패하면 Supabase Storage)
+  polls.ts         투표 종류·제한·검사·서버 함수 호출 / pollAutosave.ts  투표가 든 글의 기기 자동 저장(이어쓰기)
   appIntents.ts    알림을 눌렀을 때 피드의 [신고 기록] 창 열기 요청
   roles.ts, authUrl.ts, sanitizeHtml.ts, postRoute.ts, feedStore.ts, htmlText.ts, imageCompress.ts, clipboard.ts, koreanUtils.ts, videoUtils.ts
 supabase/
@@ -103,6 +107,7 @@ supabase/
   sfaclan_update_2026-10-10_app.sql     앱 알림·푸시·앱 다운로드 버킷 (여러 번 실행해도 안전, 8번 참고)
   sfaclan_update_2026-11-10_r2_media.sql    (1회용) 글 속 사진 주소를 R2 로 바꿈 (5-1번)
   sfaclan_update_2026-11-10_r2_cleanup.sql  안 쓰는 R2 파일 정리용 함수 (여러 번 실행해도 안전)
+  sfaclan_update_2026-12-13_polls.sql       게시글 투표 (여러 번 실행해도 안전, 5-2번. 적용은 scripts/codespaces-apply-polls-sql.sh 한 줄)
   functions/send-push/index.ts          FCM 푸시 발송 Edge Function (import 없는 한 파일. codespaces-setup-push.sh 가 배포, 대시보드 붙여넣기도 가능)
 apps/                            앱 껍데기 (사이트 빌드·타입검사·린트와 분리됨, tsconfig/eslint 에서 제외)
   assets/          앱 아이콘 원본 (make_base_icons.py 로 public/logo-community.png 에서 생성)
@@ -214,6 +219,29 @@ deploy_sfaclan_update.sh         빌드 검사 후 main 배포 스크립트
 - 미사용 파일 정리: r2_cleanup.sql 을 한 번 실행한 뒤 Actions "R2 미사용 파일 정리" → preview(목록만) → move(trash/ 로 이동) / restore(되돌리기).
   올린 지 3일 안 된 파일은 제외. 2026-12-13 까지 실행 기록 없음. trash/ 자동 삭제는 R2 수명 주기 규칙(30일 권장)을 따로 설정해야 한다.
 - 예전 Supabase Storage 원본은 주소 변경이 확인되기 전에 지우지 않는다.
+
+## 5-2. 게시글 투표 (1차, 2026-12-13)
+사용자와 확정한 내용은 docs/intent/post-poll.md. **2차를 시작할 때는 자세한 계획을 다시 보여 주고 승인받는다.**
+- 일반 투표: 글을 쓸 수 있는 회원 누구나. 글 하나에 5개까지, 복수 선택 가능.
+- 이벤트 투표: 제작자·최고관리자만. 글 하나에 1개, 문항 5개까지, 문항마다 하나만, 모든 문항에 답해야 참여.
+- 공통: 문항은 글 전체 합계 5개, 선택지 2~20개, 선택지마다 사진 10장(1:1, 누르면 원본 확대. 사진을 눌러도 투표되지 않음).
+- 규칙: 마감 시간, 익명, 마감 전 결과 숨기기, 투표 변경 허용(기본 켬), 비로그인 참여 허용(기본 켬).
+  - 한 명이라도 투표하면 질문·선택지·규칙은 잠기고 꾸미기와 마감 시간만 바꿀 수 있다. 마감하면 다시 열 수 없다.
+  - 익명이면 제작자·최고관리자에게도 누가 골랐는지 보이지 않는다. 익명이 아니면 투표 내역은 모두에게 보인다.
+  - 숨긴 중간 결과는 글쓴이·제작자·최고관리자만 본다.
+  - 비로그인은 브라우저당 1표, 같은 인터넷 주소는 투표마다 24시간 50표까지. 다른 브라우저로 다시 투표하는 것은 막을 수 없다.
+  - 탈퇴한 회원의 표는 남고 이름은 "탈퇴한 회원"으로 보인다.
+- 저장 방식: 본문에는 `<div data-sfa-poll="투표ID"></div>` 자리표시만 있고 내용은 DB 표에 있다.
+  - 표: sfa_polls, sfa_poll_ballots, sfa_poll_guest_hits(주소는 알아볼 수 없게 바꿔 저장, 이틀 뒤 삭제), sfa_poll_secret. 임시보관은 post_drafts.polls.
+  - 브라우저에서 표를 직접 읽고 쓸 수 없다. 함수로만: sfa_poll_caps, sfa_save_post_with_polls(글+투표를 한 번에), sfa_get_post_polls, sfa_cast_poll_vote({} = 취소), sfa_close_poll, sfa_set_poll_deadline, sfa_get_poll_voters.
+  - 투표 사진 주소는 본문 HTML 이 아니라 text/jsonb 칸에 둔다 (R2 정리 함수 sfa_media_keys_in_use 가 찾을 수 있어야 사진이 지워지지 않음).
+  - 글 저장은 같은 요청을 다시 보내도 글이 하나만 생긴다 (투표 ID 로 확인). 결과는 10초마다 새로 고친다.
+- SQL 을 적용하기 전에는 [투표] 버튼이 안 보이고 나머지는 예전과 같다.
+- 확인함: SQL 102항목(PGlite), Playwright + 가짜 Supabase(만들기·이어쓰기·임시보관·연결 끊김·비로그인·편집됨·마감·삭제·이벤트·익명·숨김·신고 창·SQL 적용 전, 320/390/1280px).
+- 아직 못 함: 실서버 DB, 실제 휴대폰(입력칸 키보드, 사진 밀어서 넘기기), 앱(안드로이드·윈도우).
+
+2차 (1차를 써 본 뒤): 투표 복제, 결과 엑셀(CSV), 투표 관리 화면(진행 중/마감됨/내가 만든, 검색), 결과 공유(이미지/새 글), 이벤트 알림(시작 = 모든 회원, 마감 24시간 전 = 안 한 사람, 끌 수 있음).
+3차: 자유 배치(끌어서 놓기).
 
 ## 6. 주의할 점
 - globals.css 의 전역 * transition 규칙은 @layer base 안에 있다. 레이어 밖으로 빼면 Tailwind 의 transition·duration 유틸리티가 전부 무시된다.
@@ -335,6 +363,7 @@ Codespaces 터미널에서 한 줄로 실행하는 스크립트 2개로 처리�
 
 ## 11. 남은 일 / 아이디어
 - **실기기 점검(9번) 결과 반영.**
+- 게시글 투표: SQL 적용·배포 확인, 실기기 확인, 그다음 2차 (5-2번).
 - R2: 글 속 주소 변경 SQL 적용 여부 확인, 미사용 파일 정리 (5-1번).
 - 고해상도 로고로 앱 아이콘 다시 만들기 (8번 '아이콘' 참고).
 - (나중에) 일반 브라우저 웹 푸시: 같은 서버 구조(push_tokens platform 'web', sfa_push_build) 재사용 가능. 지금은 하지 않기로 함.

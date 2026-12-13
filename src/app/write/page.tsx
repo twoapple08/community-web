@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, Suspense } from 'react'
+import { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import Editor from '@/components/Editor'
@@ -10,6 +10,8 @@ import { Send, ArrowLeft, Check, EyeOff, Save, FileDown, Clock, Trash2, ShieldAl
 import Link from 'next/link'
 import { isCreatorEmail } from '@/lib/roles'
 import { invalidateFeedCache } from '@/lib/feedStore'
+import { normalizeDrafts, pollIdsInContent, preparePolls, savePostWithPolls, type PollDraft } from '@/lib/polls'
+import { clearPollAutosave, loadPollAutosave, savePollAutosave, type PollAutosave } from '@/lib/pollAutosave'
 
 const AVAILABLE_TAGS = ['초급', '중급', '고급', '막고라', '클랜전', '제작 중심', '친목 중심'] as const;
 const COMMUNITY_BOARDS = ['자유', '정보 공유', '일상', '사연', '글/소설', '질문', '그림', '영상'] as const;
@@ -21,6 +23,7 @@ interface DraftData {
   thumbnail_url: string | null
   is_preview_hidden: boolean
   updated_at: string
+  polls?: PollDraft[]
 }
 
 function WriteContent() {
@@ -37,6 +40,13 @@ function WriteContent() {
   const [selectedThumbnail, setSelectedThumbnail] = useState<string | null>(null)
   const [isPreviewHidden, setIsPreviewHidden] = useState(false)
   const [editorKey, setEditorKey] = useState(0)
+
+  // 글에 넣은 투표 + 만들기 창에서 입력 중인 투표
+  const [polls, setPolls] = useState<PollDraft[]>([])
+  const [pendingPoll, setPendingPoll] = useState<PollDraft | null>(null)
+  // 지난번에 등록하지 않고 나간 투표 글 (이 기기에 자동 저장된 것)
+  const [autosaved, setAutosaved] = useState<PollAutosave | null>(null)
+  const autosaveRef = useRef<{ wrote: boolean; done: boolean; flush: (() => void) | null }>({ wrote: false, done: false, flush: null })
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSavingDraft, setIsSavingDraft] = useState(false)
@@ -92,6 +102,7 @@ function WriteContent() {
         }
 
         checkExistingDraft(uid)
+        setAutosaved(loadPollAutosave(uid))
       }
     })
   }, [router])
@@ -103,7 +114,88 @@ function WriteContent() {
       .eq('user_id', uid)
       .maybeSingle()
 
-    if (data) setExistingDraft(data as DraftData)
+    if (!data) return
+    const draft = data as DraftData
+    // 투표가 든 글일 때만 따로 조회 (투표 SQL 적용 전에도 임시보관이 그대로 동작하도록)
+    if (pollIdsInContent(draft.content || '').length > 0) {
+      const { data: extra } = await supabase.from('post_drafts').select('polls').eq('user_id', uid).maybeSingle()
+      draft.polls = normalizeDrafts(extra?.polls)
+    }
+    setExistingDraft(draft)
+  }
+
+  // 투표가 든 글은 쓰는 동안 이 기기에 자동 저장 (새로고침하거나 나가도 이어 쓸 수 있게)
+  useEffect(() => {
+    const auto = autosaveRef.current
+    if (!userId || auto.done) return
+    if (pollIdsInContent(content).length === 0 && !pendingPoll) {
+      // 이번에 저장해 둔 것이 있는데 투표를 모두 뺐으면 지움
+      if (auto.wrote) clearPollAutosave()
+      auto.wrote = false
+      return
+    }
+    const write = () => {
+      auto.flush = null
+      if (auto.done) return
+      auto.wrote = true
+      savePollAutosave({
+        userId,
+        savedAt: new Date().toISOString(),
+        feedType,
+        board: selectedBoard,
+        title,
+        content,
+        tags: selectedTags,
+        thumbnail: selectedThumbnail,
+        isPreviewHidden,
+        polls,
+        pendingPoll,
+      })
+    }
+    auto.flush = write
+    const timer = window.setTimeout(write, 500)
+    return () => window.clearTimeout(timer)
+  }, [userId, feedType, selectedBoard, title, content, selectedTags, selectedThumbnail, isPreviewHidden, polls, pendingPoll])
+
+  // 화면을 나가는 순간 아직 저장하지 못한 마지막 입력까지 저장
+  useEffect(() => {
+    const auto = autosaveRef.current
+    const flush = () => auto.flush?.()
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [])
+
+  const handleResumeAutosave = () => {
+    if (!autosaved) return
+    setFeedType(autosaved.feedType)
+    setSelectedBoard(autosaved.board)
+    setTitle(autosaved.title)
+    setContent(autosaved.content)
+    setSelectedTags(autosaved.tags)
+    setSelectedThumbnail(autosaved.thumbnail)
+    setIsPreviewHidden(autosaved.isPreviewHidden)
+    setPolls(autosaved.polls)
+    setPendingPoll(autosaved.pendingPoll)
+    setEditorKey((prev) => prev + 1)
+    setAutosaved(null)
+  }
+
+  const handleDiscardAutosave = () => {
+    setCustomPopup({
+      isOpen: true,
+      type: 'confirm',
+      title: '자동 저장 삭제',
+      message: '작성하던 투표 글을 삭제하시겠습니까?',
+      onConfirm: () => {
+        if (!autosaveRef.current.wrote) clearPollAutosave()
+        setAutosaved(null)
+        setCustomPopup((p) => ({ ...p, isOpen: false }))
+      },
+      onCancel: () => setCustomPopup((p) => ({ ...p, isOpen: false }))
+    })
   }
 
   const handleSendAppeal = async (e: React.FormEvent) => {
@@ -204,6 +296,7 @@ function WriteContent() {
 
     setIsSavingDraft(true)
     const nowIso = new Date().toISOString()
+    const draftPolls = preparePolls(content, polls).polls
     const { error } = await supabase.from('post_drafts').upsert(
       {
         user_id: userId,
@@ -213,6 +306,7 @@ function WriteContent() {
         thumbnail_url: selectedThumbnail,
         is_preview_hidden: isPreviewHidden,
         updated_at: nowIso,
+        ...(draftPolls.length > 0 ? { polls: draftPolls } : {}),
       },
       { onConflict: 'user_id' }
     )
@@ -232,6 +326,7 @@ function WriteContent() {
         thumbnail_url: selectedThumbnail,
         is_preview_hidden: isPreviewHidden,
         updated_at: nowIso,
+        polls: draftPolls,
       })
       setCustomPopup({
         isOpen: true,
@@ -250,6 +345,8 @@ function WriteContent() {
     setSelectedTags(existingDraft.tags || [])
     setSelectedThumbnail(existingDraft.thumbnail_url || null)
     setIsPreviewHidden(Boolean(existingDraft.is_preview_hidden))
+    setPolls(existingDraft.polls || [])
+    setPendingPoll(null)
     setEditorKey((prev) => prev + 1)
   }
 
@@ -315,18 +412,26 @@ function WriteContent() {
     setIsSubmitting(true)
     const finalTitle = feedType === 'community' ? `[${selectedBoard}] ${title.trim()}` : title.trim()
 
-    const { error } = await supabase.from('posts').insert([
-      {
-        title: finalTitle,
-        content,
-        author_id: userId,
-        feed_type: feedType,
-        board_category: feedType === 'community' ? selectedBoard : null,
-        tags: feedType === 'clan' ? selectedTags : [],
-        thumbnail_url: selectedThumbnail || (allDetectedMedia.length > 0 ? detectedImages[0] : null),
-        is_preview_hidden: isPreviewHidden,
-      },
-    ])
+    const prepared = preparePolls(content, polls)
+    const newPost = {
+      title: finalTitle,
+      content: prepared.content,
+      author_id: userId,
+      feed_type: feedType,
+      board_category: feedType === 'community' ? selectedBoard : null,
+      tags: feedType === 'clan' ? selectedTags : [],
+      thumbnail_url: selectedThumbnail || (allDetectedMedia.length > 0 ? detectedImages[0] : null),
+      is_preview_hidden: isPreviewHidden,
+    }
+
+    let error: { message: string } | null
+    if (prepared.polls.length > 0) {
+      // 투표가 있으면 글과 투표를 한 번에 저장 (다시 눌러도 글은 하나만 올라감)
+      const result = await savePostWithPolls(null, newPost, prepared.polls)
+      error = result.ok ? null : result.error
+    } else {
+      error = (await supabase.from('posts').insert([newPost])).error
+    }
 
     if (error) {
       setCustomPopup({
@@ -337,6 +442,8 @@ function WriteContent() {
       })
       setIsSubmitting(false)
     } else {
+      autosaveRef.current.done = true
+      if (autosaveRef.current.wrote) clearPollAutosave()
       await supabase.from('post_drafts').delete().eq('user_id', userId)
       // 새 글이 바로 보이도록 해당 피드 목록 캐시 비우기
       invalidateFeedCache(feedType)
@@ -392,6 +499,32 @@ function WriteContent() {
               onClick={handleDeleteDraft}
               className="p-1 text-zinc-500 dark:text-zinc-400 hover:text-red-400 transition"
               title="임시보관 삭제"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {autosaved && (
+        <div className="flex items-center justify-between gap-2 p-3.5 mb-5 rounded-none bg-blue-50 dark:bg-blue-950/30 border border-blue-300 dark:border-blue-800/60 text-xs">
+          <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300 min-w-0">
+            <Clock className="w-4 h-4 shrink-0" />
+            <span>작성하던 투표 글이 있습니다 ({new Date(autosaved.savedAt).toLocaleString()})</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleResumeAutosave}
+              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white font-bold transition rounded-none"
+            >
+              이어쓰기
+            </button>
+            <button
+              type="button"
+              onClick={handleDiscardAutosave}
+              className="p-1 text-zinc-500 dark:text-zinc-400 hover:text-red-400 transition"
+              title="자동 저장 삭제"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -509,7 +642,15 @@ function WriteContent() {
           </div>
         )}
 
-        <Editor key={editorKey} content={content} onChange={setContent} />
+        <Editor
+          key={editorKey}
+          content={content}
+          onChange={setContent}
+          polls={polls}
+          onPollsChange={setPolls}
+          pendingPoll={pendingPoll}
+          onPendingPollChange={setPendingPoll}
+        />
 
         <div className="flex justify-end gap-2 pt-2">
           <button

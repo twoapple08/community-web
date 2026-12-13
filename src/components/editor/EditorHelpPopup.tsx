@@ -30,6 +30,7 @@ import {
   Trash2,
   Split,
   Maximize2,
+  BarChart3,
 } from 'lucide-react'
 
 // 에디터 툴바 "?" 버튼: 모든 도구 버튼의 아이콘과 짧은 설명
@@ -103,6 +104,11 @@ const HELP_GROUPS: HelpGroup[] = [
         icon: <VideoIcon className={ICON} />,
         name: '동영상',
         desc: '동영상 파일을 올립니다 (최대 50MB). 긴 영상은 유튜브 링크로 넣어 주세요.',
+      },
+      {
+        icon: <BarChart3 className={ICON} />,
+        name: '투표',
+        desc: '커서가 있는 곳에 투표를 넣습니다. 선택지 사진, 마감 시간, 익명, 꾸미기를 정할 수 있습니다.',
       },
     ],
   },

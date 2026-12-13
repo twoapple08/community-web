@@ -1,8 +1,7 @@
 'use client'
 
 import { useEditor, EditorContent, Extension, Mark, Node, mergeAttributes } from '@tiptap/react'
-import { Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
-import type { Node as PMNode } from '@tiptap/pm/model'
+import { Selection, TextSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { TextAlign } from '@tiptap/extension-text-align'
 import { Table } from '@tiptap/extension-table'
@@ -37,26 +36,30 @@ import {
   AlignJustify,
   Indent,
   Outdent,
-  HelpCircle
+  HelpCircle,
+  BarChart3,
+  Trophy
 } from 'lucide-react'
 import { useState, useRef, useMemo, useEffect, useSyncExternalStore } from 'react'
 import { captureVideoFirstFrame } from '@/lib/videoUtils'
 import { compressPostImage } from '@/lib/imageCompress'
 import { uploadMedia, uploadToSupabaseStorage } from '@/lib/mediaUpload'
 import {
-  applyTextStylePatch,
   isEmptyTextStylePatch,
   isSameColor,
   loadFavoriteColors,
   markAttrsToTextStyle,
   onFavoriteColorsChanged,
-  textMarkAttrsToCss,
   textStyleToCss,
   type FavoriteKind,
   type TextStylePatch,
   type TextStyleValue,
 } from '@/lib/colorUtils'
+import { createPoll, fetchPollCaps, pollIdsInContent, POLL_LIMITS, type PollCaps, type PollDraft, type PollKind } from '@/lib/polls'
 import CustomPopup from './CustomPopup'
+import PollBuilder from './poll/PollBuilder'
+import { PollEditorContext, SfaPollNode } from './poll/PollNode'
+import { PollDialog } from './poll/PollPopups'
 import ColorStudio, {
   type ColorStudioMixed,
   type ColorStudioMode,
@@ -65,16 +68,18 @@ import ColorStudio, {
 } from './editor/ColorStudio'
 import EditorHelpPopup from './editor/EditorHelpPopup'
 import ResizableImage from './editor/ResizableImage'
+import {
+  CustomColor,
+  CustomFontFamily,
+  CustomFontSize,
+  CustomHighlight,
+  CustomUnderline,
+  FONT_FAMILIES,
+  forEachSelectedText,
+  PRESET_FONT_SIZES,
+  textPatchCommand,
+} from './editor/textMarks'
 import './editor/editor.css'
-
-// 한 span 에 여러 스타일(글씨 색 + 크기 + 글꼴 + 배경색 등)이 함께 있어도 각 서식이 모두 읽히도록
-// - consuming: false → 이 규칙이 맞아도 다른 서식 규칙도 계속 검사 (예전에는 첫 서식 하나만 남고 나머지가 사라짐)
-// - 해당 스타일 값이 실제로 있을 때만 매치 (예: 'background-color' 가 'color' 로 잘못 읽혀 형광펜이 사라지던 문제)
-const styledSpanRule = (hasStyle: (el: HTMLElement) => boolean) => ({
-  tag: 'span[style]',
-  consuming: false,
-  getAttrs: (el: HTMLElement) => (hasStyle(el) ? {} : false),
-})
 
 // 문단 들여쓰기 (단계마다 24px, 최대 8단계)
 // 예전에는 문단에 style 속성이 없어 들여쓰기/내어쓰기 버튼을 눌러도 아무 변화가 없었음
@@ -98,23 +103,6 @@ const ParagraphIndent = Extension.create({
         },
       },
     ]
-  },
-})
-
-const CustomUnderline = Mark.create({
-  name: 'customUnderline',
-  parseHTML() {
-    return [{ tag: 'u' }, { style: 'text-decoration=underline' }]
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ['u', mergeAttributes(HTMLAttributes), 0]
-  },
-  // 기본 밑줄 확장은 끔 (툴바 밑줄과 Ctrl+U 밑줄이 서로 다른 서식이라 툴바로 지울 수 없던 문제)
-  addKeyboardShortcuts() {
-    return {
-      'Mod-u': () => this.editor.commands.toggleMark(this.name),
-      'Mod-U': () => this.editor.commands.toggleMark(this.name),
-    }
   },
 })
 
@@ -167,165 +155,20 @@ const CustomVideo = Node.create({
   },
 })
 
-const readTextStroke = (el: HTMLElement): string | null =>
-  el.style.getPropertyValue('-webkit-text-stroke') || el.style.webkitTextStroke || null
-
-// 글씨 색 + 테두리(-webkit-text-stroke) + 글로우(text-shadow) 를 한 span 에 함께 저장
-// (예전 글의 color 만 있는 span 도 그대로 읽고 씀)
-const CustomColor = Mark.create({
-  name: 'customColor',
-  addAttributes() {
-    // 스타일 문자열은 renderHTML 에서 한 번에 만듦 (테두리에는 paint-order 도 함께 필요)
-    return {
-      color: {
-        default: null,
-        // 빈 문자열 대신 null 로 통일 (같은 모양인데 서로 다른 서식으로 취급돼 쪼개지던 문제)
-        parseHTML: el => el.style.color || el.getAttribute('color') || null,
-        renderHTML: () => ({}),
-      },
-      stroke: {
-        default: null,
-        parseHTML: el => readTextStroke(el),
-        renderHTML: () => ({}),
-      },
-      glow: {
-        default: null,
-        parseHTML: el => el.style.textShadow || null,
-        renderHTML: () => ({}),
-      },
-    }
-  },
-  parseHTML() {
-    return [
-      styledSpanRule((el) => Boolean(el.style.color || readTextStroke(el) || el.style.textShadow)),
-      // 다른 곳에서 붙여 넣은 옛 <font color> 글씨 색
-      { tag: 'font[color]', consuming: false },
-    ]
-  },
-  renderHTML({ mark, HTMLAttributes }) {
-    const style = textMarkAttrsToCss(mark.attrs)
-    return ['span', mergeAttributes(HTMLAttributes, style ? { style } : {}), 0]
-  },
-})
-
-const CustomFontSize = Mark.create({
-  name: 'customFontSize',
-  addAttributes() {
-    return {
-      size: {
-        default: null,
-        parseHTML: el => el.style.fontSize || null,
-        renderHTML: attrs => attrs.size ? { style: `font-size: ${attrs.size}` } : {},
-      },
-    }
-  },
-  parseHTML() {
-    return [styledSpanRule((el) => Boolean(el.style.fontSize))]
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ['span', mergeAttributes(HTMLAttributes), 0]
-  },
-})
-
-const CustomFontFamily = Mark.create({
-  name: 'customFontFamily',
-  addAttributes() {
-    return {
-      family: {
-        default: null,
-        parseHTML: el => el.style.fontFamily || null,
-        renderHTML: attrs => attrs.family ? { style: `font-family: ${attrs.family}` } : {},
-      },
-    }
-  },
-  parseHTML() {
-    return [styledSpanRule((el) => Boolean(el.style.fontFamily))]
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ['span', mergeAttributes(HTMLAttributes), 0]
-  },
-})
-
-const CustomHighlight = Mark.create({
-  name: 'customHighlight',
-  // 굵게·글씨 색 등 다른 서식보다 바깥에 그려지게 → 형광펜 안에 여러 색/굵기가 섞여도 한 덩어리로 유지
-  // (예전에는 형광펜이 조각나 조각마다 좌우 여백이 붙어 글자 사이가 벌어짐)
-  priority: 200,
-  addAttributes() {
-    return {
-      color: {
-        default: null,
-        parseHTML: el => el.style.backgroundColor || null,
-        renderHTML: attrs => attrs.color ? { style: `background-color: ${attrs.color}; padding: 0 4px;` } : {},
-      },
-    }
-  },
-  parseHTML() {
-    return [{ tag: 'mark', consuming: false }, styledSpanRule((el) => Boolean(el.style.backgroundColor))]
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ['mark', mergeAttributes(HTMLAttributes), 0]
-  },
-})
-
-// 선택한 모든 구간의 글자 조각을 차례로 방문 (표에서 여러 칸을 선택하면 칸마다 구간이 따로 있음)
-const forEachSelectedText = (
-  doc: PMNode,
-  selection: Selection,
-  visit: (node: PMNode, start: number, end: number, pos: number) => void
-) => {
-  selection.ranges.forEach(({ $from, $to }) => {
-    const from = $from.pos
-    const to = $to.pos
-    doc.nodesBetween(from, to, (node, pos) => {
-      if (!node.isText) return
-      const start = Math.max(from, pos)
-      const end = Math.min(to, pos + node.nodeSize)
-      if (start < end) visit(node, start, end, pos)
-    })
-  })
-}
-
-// 선택 구간의 글자마다 기존 글씨 색/테두리/글로우에 '바꾼 항목만' 합쳐서 적용 (한 번의 되돌리기 단위)
-// → 여러 색이 섞인 글자에 테두리만 켜도 각 글자의 색이 그대로 유지됨
-// 선택이 없으면 커서에서 이어서 쓸 글자 서식(저장된 서식)에 적용
-const textPatchCommand =
-  (patch: TextStylePatch) =>
-  ({ tr, state }: { tr: Transaction; state: EditorState }): boolean => {
-    const type = state.schema.marks.customColor
-    if (!type) return false
-    if (state.selection.empty) {
-      const current = type.isInSet(state.storedMarks ?? state.selection.$from.marks())
-      const next = applyTextStylePatch(current?.attrs, patch)
-      tr.removeStoredMark(type)
-      if (next.color || next.stroke || next.glow) tr.addStoredMark(type.create(next))
-      return true
-    }
-    forEachSelectedText(state.doc, state.selection, (node, start, end) => {
-      const next = applyTextStylePatch(type.isInSet(node.marks)?.attrs, patch)
-      if (!next.color && !next.stroke && !next.glow) tr.removeMark(start, end, type)
-      else tr.addMark(start, end, type.create(next))
-    })
-    return true
-  }
-
 interface EditorProps {
   content: string
   onChange: (html: string) => void
   minHeight?: string
+  /** 글에 든 투표. onPollsChange 가 있을 때만 [투표] 버튼을 보여 줌 */
+  polls?: PollDraft[]
+  onPollsChange?: (polls: PollDraft[]) => void
+  /** 만들다 만 투표 (자동 임시 저장에서 이어 쓸 때 만들기 창을 바로 엶) */
+  pendingPoll?: PollDraft | null
+  /** 투표 만들기 창에서 입력 중인 내용 (닫으면 null) */
+  onPendingPollChange?: (poll: PollDraft | null) => void
 }
 
-const PRESET_FONT_SIZES = ['11px', '13px', '15px', '16px', '18px', '20px', '24px', '28px', '32px', '36px']
-const FONT_FAMILIES = [
-  { label: '맑은 고딕 (기본)', value: "'Malgun Gothic', sans-serif" },
-  { label: '나눔고딕', value: "'Nanum Gothic', sans-serif" },
-  { label: '바탕체 (명조)', value: "'Batang', serif" },
-  { label: '궁서체', value: "'Gungsuh', cursive" },
-  { label: '프리텐다드', value: "'Pretendard', sans-serif" },
-  { label: '고정폭 (코딩)', value: "monospace" },
-  { label: 'Arial', value: "Arial, sans-serif" },
-  { label: 'Times New Roman', value: "'Times New Roman', serif" },
-]
+const NO_POLLS: PollDraft[] = []
 
 const SPECIAL_SYMBOLS = [
   '★', '☆', '♥', '♡', '◆', '◇', '■', '□', '▲', '△', '▼', '▽',
@@ -365,7 +208,15 @@ interface ColorStudioState {
 const EMPTY_STUDIO_PREVIEW: ColorStudioPreview = { text: '' }
 const STUDIO_PREVIEW_MAX_CHARS = 24
 
-export default function Editor({ content, onChange, minHeight = '320px' }: EditorProps) {
+export default function Editor({
+  content,
+  onChange,
+  minHeight = '320px',
+  polls = NO_POLLS,
+  onPollsChange,
+  pendingPoll = null,
+  onPendingPollChange,
+}: EditorProps) {
   const [isUploading, setIsUploading] = useState(false)
   const [isUploadingVideo, setIsUploadingVideo] = useState(false)
   const [uploadProgressText, setUploadProgressText] = useState('')
@@ -396,6 +247,29 @@ export default function Editor({ content, onChange, minHeight = '320px' }: Edito
 
   const [showHelpPopup, setShowHelpPopup] = useState(false)
 
+  // 투표: 사용 가능 여부(SQL 미적용이면 null → 버튼 숨김), 종류 고르기, 만들기 창
+  const [pollCaps, setPollCaps] = useState<PollCaps | null>(null)
+  const [showPollKinds, setShowPollKinds] = useState(false)
+  const [pollBuilder, setPollBuilder] = useState<PollDraft | null>(pendingPoll)
+  const pollsEnabled = Boolean(onPollsChange)
+  useEffect(() => {
+    if (!pollsEnabled) return
+    let cancelled = false
+    fetchPollCaps().then((caps) => {
+      if (!cancelled) setPollCaps(caps)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [pollsEnabled])
+  const pollContext = useMemo(
+    () => ({
+      polls,
+      onEdit: pollsEnabled ? (id: string) => setPollBuilder(polls.find((p) => p.id === id) ?? null) : null,
+    }),
+    [polls, pollsEnabled]
+  )
+
   const [videoNoticePopup, setVideoNoticePopup] = useState(false)
   const [popup, setPopup] = useState<{ show: boolean; title: string; message: string }>({
     show: false,
@@ -403,6 +277,7 @@ export default function Editor({ content, onChange, minHeight = '320px' }: Edito
     message: '',
   })
 
+  const hasFocusedRef = useRef(false)
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -413,6 +288,7 @@ export default function Editor({ content, onChange, minHeight = '320px' }: Edito
       }),
       ResizableImage,
       CustomVideo,
+      SfaPollNode,
       TextAlign.configure({
         types: ['heading', 'paragraph'],
       }),
@@ -438,6 +314,9 @@ export default function Editor({ content, onChange, minHeight = '320px' }: Edito
         style: `min-height: ${minHeight};`,
       },
     },
+    onFocus: () => {
+      hasFocusedRef.current = true
+    },
     onUpdate: ({ editor }) => {
       onChange(editor.getHTML())
     },
@@ -460,6 +339,50 @@ export default function Editor({ content, onChange, minHeight = '320px' }: Edito
   }, [])
 
   if (!editor) return null
+
+  // 투표 (지금 글에 들어 있는 것만 셈)
+  const pollsInPost = () => {
+    const ids = pollIdsInContent(editor.getHTML())
+    return polls.filter((p) => ids.includes(p.id))
+  }
+  const questionRoom = (exceptId?: string) =>
+    POLL_LIMITS.questionsPerPost - pollsInPost().reduce((sum, p) => (p.id === exceptId ? sum : sum + p.questions.length), 0)
+
+  const handleOpenPoll = () => {
+    if (questionRoom() <= 0) {
+      setPopup({ show: true, title: '투표 개수 안내', message: `투표는 글 하나에 문항 ${POLL_LIMITS.questionsPerPost}개까지 넣을 수 있습니다.` })
+    } else if (pollCaps?.canEvent) setShowPollKinds(true)
+    else setPollBuilder(createPoll('normal'))
+  }
+
+  const handlePickPollKind = (kind: PollKind) => {
+    setShowPollKinds(false)
+    if (kind === 'event' && pollsInPost().some((p) => p.kind === 'event')) {
+      setPopup({ show: true, title: '이벤트 투표 안내', message: '이벤트 투표는 글 하나에 하나만 넣을 수 있습니다. 이미 넣은 이벤트 투표에 문항을 추가해 주세요.' })
+      return
+    }
+    setPollBuilder(createPoll(kind))
+  }
+
+  const closePollBuilder = () => {
+    setPollBuilder(null)
+    onPendingPollChange?.(null)
+  }
+
+  const handleSavePoll = (draft: PollDraft) => {
+    const isInPost = pollIdsInContent(editor.getHTML()).includes(draft.id)
+    onPollsChange?.([...polls.filter((p) => p.id !== draft.id), draft])
+    if (!isInPost) {
+      // 선택해 둔 글이나 사진을 덮어쓰지 않도록 선택 영역 뒤에 넣음. 본문을 한 번도 누르지 않았으면(이어쓰기 등) 맨 끝에 넣음
+      const insertAt = hasFocusedRef.current || editor.isEmpty ? editor.state.selection.to : editor.state.doc.content.size
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(insertAt, [{ type: 'sfaPoll', attrs: { pollId: draft.id } }, { type: 'paragraph' }])
+        .run()
+    }
+    closePollBuilder()
+  }
 
   // 이미지 업로드
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1048,6 +971,18 @@ export default function Editor({ content, onChange, minHeight = '320px' }: Edito
             onChange={handleVideoUpload}
           />
 
+          {pollCaps && (
+            <button
+              type="button"
+              onClick={handleOpenPoll}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-none text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 transition shadow-sm"
+              title="투표 넣기"
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>투표</span>
+            </button>
+          )}
+
           {/* 도구 설명 (모든 툴바 버튼 안내) */}
           <button
             type="button"
@@ -1329,7 +1264,48 @@ export default function Editor({ content, onChange, minHeight = '320px' }: Edito
       )}
 
       {/* 본문 에디터 내용 영역 */}
-      <EditorContent editor={editor} />
+      <PollEditorContext.Provider value={pollContext}>
+        <EditorContent editor={editor} />
+      </PollEditorContext.Provider>
+
+      {/* 투표 종류 고르기 (이벤트 투표를 만들 수 있는 제작자·최고관리자에게만) */}
+      {showPollKinds && (
+        <PollDialog title="투표 종류" onClose={() => setShowPollKinds(false)}>
+          <div className="space-y-2.5">
+            {(
+              [
+                { kind: 'normal', name: '일반 투표', desc: '질문 하나에 투표합니다. 복수 선택을 켤 수 있습니다.', icon: <BarChart3 className="w-5 h-5" /> },
+                { kind: 'event', name: '이벤트 투표', desc: '문항마다 하나만 고르고, 모든 문항에 답해야 참여됩니다.', icon: <Trophy className="w-5 h-5" /> },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.kind}
+                type="button"
+                onClick={() => handlePickPollKind(item.kind)}
+                className="w-full p-4 flex items-start gap-3 text-left border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-900"
+              >
+                <span className="shrink-0">{item.icon}</span>
+                <span>
+                  <span className="block text-sm font-bold">{item.name}</span>
+                  <span className="block mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">{item.desc}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </PollDialog>
+      )}
+
+      {pollBuilder && (
+        <PollBuilder
+          key={pollBuilder.id}
+          initial={pollBuilder}
+          isNew={!polls.some((p) => p.id === pollBuilder.id)}
+          maxQuestions={pollBuilder.kind === 'event' ? questionRoom(pollBuilder.id) : 1}
+          onDraftChange={onPendingPollChange}
+          onSave={handleSavePoll}
+          onClose={closePollBuilder}
+        />
+      )}
 
       {/* 기호 / 특수문자 모달 */}
       {showSymbolModal && (
