@@ -855,4 +855,5 @@ select
   to_regclass('public.sfa_polls') is not null as "투표 표",
   to_regclass('public.sfa_poll_ballots') is not null as "참여 기록 표",
   exists (select 1 from pg_proc where proname = 'sfa_cast_poll_vote') as "투표 함수",
-  exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'post_drafts' and column_name = 'polls') as "임시보관 칸";
+  exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'post_drafts' and column_name = 'polls') as "임시보관 칸",
+  (public.sfa_poll_caps() ->> 'version')::int >= 2 as "사진 20장·설명";
