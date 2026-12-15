@@ -1,7 +1,11 @@
 import { supabase } from '@/lib/supabase'
 import { getPostPath, selectPostsWithNo } from '@/lib/postRoute'
 
-export type NotificationType = 'post_like' | 'post_comment' | 'comment_reply'
+export type NotificationType = 'post_like' | 'post_comment' | 'comment_reply' | 'poll_event_start' | 'poll_event_reminder'
+
+/** 이벤트 투표 알림 (시작 / 마감 24시간 전). 계정 설정 notify_poll_event 하나로 OS 알림을 켜고 끔 */
+export const isPollEventNotification = (type: string | null | undefined): type is 'poll_event_start' | 'poll_event_reminder' =>
+  type === 'poll_event_start' || type === 'poll_event_reminder'
 
 export interface UserNotification {
   id: number
@@ -84,6 +88,11 @@ const quote = (text: string | null | undefined, max = 40) => {
 export const describeNotification = (n: UserNotification): string => {
   const who = n.actor_nickname || '누군가'
   if (n.type === 'post_like') return `${who}님이 회원님의 게시글을 좋아합니다.`
+  if (isPollEventNotification(n.type)) {
+    const title = quote(n.post_title)
+    const text = n.type === 'poll_event_start' ? '새 이벤트 투표가 시작되었습니다' : '참여하지 않은 이벤트 투표가 24시간 안에 마감됩니다'
+    return title ? `${text}: "${title}"` : `${text}.`
+  }
   const preview = quote(n.content_preview)
   if (n.type === 'comment_reply') {
     return preview ? `${who}님이 회원님의 댓글에 답글을 남겼습니다: "${preview}"` : `${who}님이 회원님의 댓글에 답글을 남겼습니다.`
@@ -111,7 +120,7 @@ export const commentAnchor = (commentId: number | string | null | undefined): st
 export const resolveNotificationPath = async (n: Pick<UserNotification, 'post_id' | 'comment_id' | 'type'>): Promise<string | null> => {
   const path = await resolveNotificationPostPath(n.post_id)
   if (!path) return null
-  return n.type === 'post_like' ? path : `${path}${commentAnchor(n.comment_id)}`
+  return n.type === 'post_like' || isPollEventNotification(n.type) ? path : `${path}${commentAnchor(n.comment_id)}`
 }
 
 // ---------------------------------------------------------------------
@@ -143,6 +152,8 @@ export const USER_NOTIFICATION_TITLES: Record<NotificationType, string> = {
   post_like: '좋아요',
   post_comment: '새 댓글',
   comment_reply: '새 답글',
+  poll_event_start: '이벤트 투표',
+  poll_event_reminder: '이벤트 투표 마감 임박',
 }
 
 export const ADMIN_NOTIFICATION_TITLES = {
@@ -270,7 +281,12 @@ export const parseAppNotificationData = (raw: unknown): AppNotificationData | nu
   const type = obj.type
   if (
     typeof type === 'string' &&
-    (type === 'post_like' || type === 'post_comment' || type === 'comment_reply' || type === 'report' || type === 'review_required')
+    (type === 'post_like' ||
+      type === 'post_comment' ||
+      type === 'comment_reply' ||
+      isPollEventNotification(type) ||
+      type === 'report' ||
+      type === 'review_required')
   ) {
     data.type = type
   }

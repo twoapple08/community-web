@@ -1,4 +1,4 @@
-# SFAClan 인수인계 (2026-12-13 기준, 사이트 + 앱 통합본)
+# SFAClan 인수인계 (2026-12-15 기준, 사이트 + 앱 통합본)
 
 > 사용법: 새 AI 세션에 "저장소의 HANDOVER.md 를 먼저 읽어줘" 라고 요청 (이 파일 하나로 끝. 예전 HANDOVER_APP.md 는 여기로 합침).
 
@@ -6,10 +6,11 @@
 작업 브랜치: **twoapple08/스파커뮤** (2026-12-13 부터 PC 의 Orca 작업 폴더. 이전 ccr-d081b1c2-9mjot4 는 여기에 합침). main 반영 여부는 `git log origin/main --oneline -5` 로 확인.
 배포 스크립트 deploy_sfaclan_update.sh 의 BRANCH 기본값도 이 브랜치.
 
-**현재 상태 (2026-12-13)**
+**현재 상태 (2026-12-15)**
 - 2026-11-10: 게시글·댓글 사진/동영상을 Cloudflare R2 로 이전 (5-1번 참고). main 배포됨.
 - 2026-12-13: Next.js 16.5.1 보안 업데이트 + 앱 설정 스크립트·이 문서를 작업 브랜치에 합침. main 배포는 사용자가 직접 (배포 여부는 git log 로 확인).
 - 2026-12-13: **게시글 투표 1차** main 배포 + 투표 SQL 적용 완료 (5-2번). 남은 것: 실기기 확인.
+- 2026-12-15: Supabase 저장 용량 정리 완료 (5-1번). **게시글 투표 2차** 작업 브랜치에 올림 (5-3번). SQL 적용·main 배포는 git log 와 sfa_poll_caps version(3) 으로 확인.
 
 **앱 상태 (2026-10-11)**
 - 사이트: 앱 연동 코드까지 main 에 배포 완료 (당시 main = 55e679c).
@@ -81,7 +82,8 @@ src/components/
   editor/ResizableImage.ts, editor.css   이미지 8점 크기조절
   editor/EditorHelpPopup.tsx             ? 도구 설명
   editor/textMarks.ts                    글자 서식(색·크기·글꼴·형광펜·밑줄) 마크. 본문 에디터와 투표 입력칸이 같이 씀
-  poll/            게시글 투표 (PollCard 카드, PollPhotos 사진 넘기기·확대, PollPopups 내역·마감 시간, PostPolls 게시글에 끼우기, PollBuilder 만들기 창, PollTextEditor 입력칸, PollNode 에디터용)
+  poll/            게시글 투표 (PollCard 카드, PollPhotos 사진 넘기기·확대, PollPopups 내역·마감 시간, PostPolls 게시글에 끼우기, PollBuilder 만들기 창, PollTextEditor 입력칸, PollNode 에디터용, PollTools 결과 공유·복제·엑셀)
+  userhub/PollManageView.tsx  마이 프로필 > 투표 관리
   UserHubModal.tsx      마이 프로필 (+ userhub/SettingsView, NotificationSettingsView, AppDownloadView, SettingsParts, MyCommentsView, CreditsPopup)
   AdminReportModal.tsx + ReportReviewModal.tsx  신고 기록·심사
   VideoThumb.tsx        목록용 동영상 첫 장면 미리보기 (재생 없음, 화면 근처에서만 로드)
@@ -95,7 +97,8 @@ src/lib/
   appBridge.ts     앱 안인지 판별(getAppPlatform), 기본 브라우저 열기, 앱 로그인(sfaclan://auth-callback), 창 닫기 설정, 상태바, 앱 이벤트 연결
   appNotify.ts     앱 OS 알림: 권한, 안드로이드 채널, FCM 토큰 등록/해제, 앱이 떠 있는 동안 직접 감시(윈도우), 이 기기 알림 켜기/끄기
   mediaUpload.ts   게시글·댓글 사진/동영상 업로드 (R2 우선, 실패하면 Supabase Storage)
-  polls.ts         투표 종류·제한·검사·서버 함수 호출 / pollAutosave.ts  투표가 든 글의 기기 자동 저장(이어쓰기)
+  polls.ts         투표 종류·제한·검사·서버 함수 호출·복제·글쓰기로 넘기기 / pollAutosave.ts  투표가 든 글의 기기 자동 저장(이어쓰기)
+  pollShare.ts     투표 결과 엑셀(CSV)·결과 이미지 만들기
   appIntents.ts    알림을 눌렀을 때 피드의 [신고 기록] 창 열기 요청
   roles.ts, authUrl.ts, sanitizeHtml.ts, postRoute.ts, feedStore.ts, htmlText.ts, imageCompress.ts, clipboard.ts, koreanUtils.ts, videoUtils.ts
 supabase/
@@ -109,6 +112,7 @@ supabase/
   sfaclan_update_2026-11-10_r2_cleanup.sql  안 쓰는 R2 파일 정리용 함수 (여러 번 실행해도 안전)
   sfaclan_update_2026-12-13_media_to_r2.sql (1회용, 적용됨) 남은 Supabase 주소를 R2 로 바꿈 + 정리용 함수 (5-1번)
   sfaclan_update_2026-12-13_polls.sql       게시글 투표 (여러 번 실행해도 안전, 5-2번. 적용은 scripts/codespaces-apply-polls-sql.sh 한 줄)
+  sfaclan_update_2026-12-15_polls2.sql      게시글 투표 2차 (여러 번 실행해도 안전, 5-3번. 1차 SQL 다음에)
   functions/send-push/index.ts          FCM 푸시 발송 Edge Function (import 없는 한 파일. codespaces-setup-push.sh 가 배포, 대시보드 붙여넣기도 가능)
 apps/                            앱 껍데기 (사이트 빌드·타입검사·린트와 분리됨, tsconfig/eslint 에서 제외)
   assets/          앱 아이콘 원본 (make_base_icons.py 로 public/logo-community.png 에서 생성)
@@ -247,8 +251,29 @@ deploy_sfaclan_update.sh         빌드 검사 후 main 배포 스크립트
 - 실서버: 함수 동작, 비로그인이 표를 직접 못 읽는 것 확인 (2026-12-13).
 - 아직 못 함: 실서버에서 실제로 투표 만들기·참여, 실제 휴대폰(입력칸 키보드, 사진 밀어서 넘기기), 앱(안드로이드·윈도우).
 
-2차 (1차를 써 본 뒤): 투표 복제, 결과 엑셀(CSV), 투표 관리 화면(진행 중/마감됨/내가 만든, 검색), 결과 공유(이미지/새 글), 이벤트 알림(시작 = 모든 회원, 마감 24시간 전 = 안 한 사람, 끌 수 있음).
-3차: 자유 배치(끌어서 놓기).
+3차: 자유 배치(끌어서 놓기). 시작할 때 자세한 계획을 다시 보여 주고 승인받는다.
+
+## 5-3. 게시글 투표 2차 (2026-12-15)
+SQL: supabase/sfaclan_update_2026-12-15_polls2.sql (1차 SQL 다음에, 여러 번 실행해도 안전). 적용하면 sfa_poll_caps version = 3.
+SQL 을 적용하기 전에는 아래 버튼·메뉴·스위치가 보이지 않고 나머지는 1차와 같다 ([결과 공유] 만 SQL 없이도 보임).
+- 복제: 투표 카드·투표 관리의 [복제]. 글쓰기 화면을 열고 만들기 창에 복사본(질문·선택지·사진·설명·규칙·꾸미기)을 띄운다.
+  표·마감 시간·알림 기록은 가져오지 않고 원본은 그대로. 만든 사람(또는 글쓴이)과 제작자·최고관리자만, 이벤트 투표는 제작자·최고관리자만.
+  글쓰기 화면으로는 sessionStorage 'sfa_write_prefill' 로 넘긴다 (10분 지나면 버림).
+- 투표 관리: 마이 프로필 > 투표 관리 (sfa_list_polls). 진행 중/마감됨, 글 제목·질문 검색, 20개씩.
+  회원은 자기 투표만, 제작자·최고관리자는 [전체]/[내가 만든 투표]. 글 보기·지금 마감·마감 시간 변경(관리 권한)·복제·엑셀 저장.
+- 엑셀 저장: CSV (UTF-8 BOM, CRLF, =+-@ 로 시작하는 글은 앞에 ' 를 붙여 수식 실행 방지). sfa_poll_export. 만든 사람(또는 글쓴이)과 제작자·최고관리자만.
+  선택지별 표·비율(참여자 수 기준)·회원/비로그인/편집됨, 공개 투표면 누가 무엇을 골랐는지. 익명 투표는 서버가 집계만 보낸다.
+- 결과 공유: 투표 카드의 [결과 공유]. 결과 이미지(1080px PNG, 질문·막대·참여 인원, 선택지 사진 없음)를 [이미지 저장] 하거나
+  [새 글로 쓰기] (이미지를 R2 에 올리고 원본 글 주소와 함께 새 글 본문에 넣음, 로그인 회원만). 결과를 숨긴 투표는 마감 뒤에만.
+  안드로이드 앱 안에서는 파일 저장이 안 돼서 [브라우저로 열기] 안내를 띄운다. 윈도우 앱의 파일 저장은 확인 못 함.
+- 이벤트 알림: 이벤트 투표 만들기 [규칙] 탭의 [회원에게 알리기] (새 이벤트는 기본 켬, 투표 시작 뒤에도 켜고 끌 수 있음).
+  - 시작: 글을 올릴 때(또는 나중에 켰을 때) 모든 회원에게 한 번 (만든 사람 제외). sfa_polls.notified_start_at 으로 한 번만.
+  - 마감 24시간 전: pg_cron 'sfa_poll_event_reminders' 가 10분마다 sfa_poll_send_reminders 실행. 아직 참여하지 않은 회원에게만 한 번 (reminded_at).
+    마감 시간이 없거나 시작부터 마감까지 하루가 안 되면 보내지 않는다. pg_cron 이 없으면 SQL 확인 결과 "마감 전 알림 예약" 이 false.
+  - user_notifications.type = poll_event_start / poll_event_reminder (목록·빨간 점 그대로). 앱 OS 알림 문구는 sfa_push_build(SQL)와 src/lib/notifications.ts 가 같아야 함.
+  - 알림 설정 [이벤트 투표 알림] = profiles.notify_poll_event (끄면 OS 알림만 안 뜨고 목록에는 쌓임. SQL 전에는 스위치를 숨김).
+- 확인함: SQL 62항목(PGlite), Playwright + 가짜 Supabase 46항목(공유·이미지·엑셀·복제·이벤트 알림·알림 목록/설정·투표 관리·SQL 적용 전, 360/390/1280px), 1차 시험 전부 다시 통과.
+- 아직 못 함: 실서버, 실제 휴대폰, 앱(안드로이드 OS 알림·윈도우 파일 저장), 실제 pg_cron 예약 실행.
 
 ## 6. 주의할 점
 - globals.css 의 전역 * transition 규칙은 @layer base 안에 있다. 레이어 밖으로 빼면 Tailwind 의 transition·duration 유틸리티가 전부 무시된다.
@@ -370,7 +395,7 @@ Codespaces 터미널에서 한 줄로 실행하는 스크립트 2개로 처리�
 
 ## 11. 남은 일 / 아이디어
 - **실기기 점검(9번) 결과 반영.**
-- 게시글 투표: 실기기 확인, 그다음 2차 (5-2번).
+- 게시글 투표: 2차 SQL 적용·배포 후 실서버 확인, 실기기 확인 (5-2, 5-3번). 그다음 3차 (자유 배치).
 - R2: 미사용 파일 정리 (5-1번, r2-cleanup-unused).
 - 고해상도 로고로 앱 아이콘 다시 만들기 (8번 '아이콘' 참고).
 - (나중에) 일반 브라우저 웹 푸시: 같은 서버 구조(push_tokens platform 'web', sfa_push_build) 재사용 가능. 지금은 하지 않기로 함.

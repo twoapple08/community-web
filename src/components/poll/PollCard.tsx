@@ -4,6 +4,7 @@
 // - 폭에 따른 배치는 화면 크기가 아니라 카드 폭(@container) 기준 → 휴대폰 미리보기가 실제와 같음
 
 import { useMemo, useState, type CSSProperties } from 'react'
+import { useRouter } from 'next/navigation'
 import { BarChart3, Check, Clock, EyeOff, Loader2, Trophy, Users } from 'lucide-react'
 import CustomPopup from '@/components/CustomPopup'
 import { parseCssColor, relativeLuminance } from '@/lib/colorUtils'
@@ -22,6 +23,8 @@ import {
 } from '@/lib/polls'
 import PollPhotos from './PollPhotos'
 import { PollDeadlinePopup, PollVotersPopup } from './PollPopups'
+import { exportPollCsv, openInBrowser, openPollClone, PollSharePopup } from './PollTools'
+import { canSharePollResult } from '@/lib/pollShare'
 
 interface PollCardProps {
   poll: PollView
@@ -78,6 +81,9 @@ export default function PollCard({ poll, mode = 'view', isLoggedIn = false, onCh
   const [showVoters, setShowVoters] = useState(false)
   const [showDeadline, setShowDeadline] = useState(false)
   const [deadlineError, setDeadlineError] = useState<string | null>(null)
+  const [showShare, setShowShare] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const router = useRouter()
 
   const canPick = mode !== 'readonly' && !poll.closed && !poll.browser_used && (!hasVoted || poll.allow_change) && !busy
   // 마감되면 저장하지 않은 선택은 버리고 저장된 선택만 표시
@@ -148,6 +154,24 @@ export default function PollCard({ poll, mode = 'view', isLoggedIn = false, onCh
       message: `투표를 지금 마감할까요?${poll.hide_results ? ' 숨겨 둔 결과가 모두에게 공개됩니다.' : ''}\n마감하면 다시 열 수 없습니다.`,
       confirm: { text: '마감하기', danger: true, run: () => void run('close', () => closePoll(poll.id)) },
     })
+
+  const clone = () => {
+    const problem = openPollClone(poll, (path) => router.push(path))
+    if (problem) setPopup({ title: '복제하지 못했습니다', message: problem })
+  }
+
+  const exportCsv = async () => {
+    if (exporting) return
+    setExporting(true)
+    const result = await exportPollCsv(poll.id)
+    setExporting(false)
+    if (result.ok) return
+    setPopup({
+      title: '엑셀 저장',
+      message: result.message,
+      ...(result.needBrowser && { confirm: { text: '브라우저로 열기', run: () => { setPopup(null); openInBrowser() } } }),
+    })
+  }
 
   const saveDeadline = async (iso: string | null) => {
     setBusy('deadline')
@@ -287,6 +311,21 @@ export default function PollCard({ poll, mode = 'view', isLoggedIn = false, onCh
               투표 내역
             </button>
           )}
+          {mode === 'view' && canSharePollResult(poll) && (
+            <button type="button" onClick={() => setShowShare(true)} className={toolClass}>
+              결과 공유
+            </button>
+          )}
+          {mode === 'view' && poll.can_clone && (
+            <button type="button" onClick={clone} disabled={busy !== null} className={toolClass}>
+              복제
+            </button>
+          )}
+          {mode === 'view' && poll.can_export && (
+            <button type="button" onClick={() => void exportCsv()} disabled={exporting} className={toolClass}>
+              {exporting ? '만드는 중...' : '엑셀 저장'}
+            </button>
+          )}
           {mode === 'view' && poll.can_manage && !poll.closed && (
             <>
               <button
@@ -309,6 +348,15 @@ export default function PollCard({ poll, mode = 'view', isLoggedIn = false, onCh
       </div>
 
       {showVoters && <PollVotersPopup poll={poll} onClose={() => setShowVoters(false)} />}
+      {showShare && (
+        <PollSharePopup
+          poll={poll}
+          title={null}
+          isLoggedIn={isLoggedIn}
+          navigate={(path) => router.push(path)}
+          onClose={() => setShowShare(false)}
+        />
+      )}
       {showDeadline && (
         <PollDeadlinePopup
           current={poll.closes_at}

@@ -40,7 +40,7 @@ const APP_LOGOUT_RELEASE_TIMEOUT_MS = 3000
 // 마이 프로필 창을 특정 화면으로 바로 열 때 (앱 알림을 눌렀을 때 등)
 type UserHubInitialView = 'notifications' | 'suggestion_inbox' | 'appeals' | 'notification_settings'
 
-const USER_NOTIFICATION_TYPES: readonly NotificationType[] = ['post_like', 'post_comment', 'comment_reply']
+const USER_NOTIFICATION_TYPES: readonly NotificationType[] = ['post_like', 'post_comment', 'comment_reply', 'poll_event_start', 'poll_event_reminder']
 
 // 실시간 채널 이름이 겹치지 않도록 (정리 중인 이전 채널과 섞이지 않게)
 let adminAlertChannelSeq = 0

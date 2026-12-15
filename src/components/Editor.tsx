@@ -1302,6 +1302,7 @@ export default function Editor({
           isNew={!polls.some((p) => p.id === pollBuilder.id)}
           maxQuestions={pollBuilder.kind === 'event' ? questionRoom(pollBuilder.id) : 1}
           canCaption={pollCaps?.canCaption === true}
+          canNotify={pollCaps?.canManage === true}
           onDraftChange={onPendingPollChange}
           onSave={handleSavePoll}
           onClose={closePollBuilder}

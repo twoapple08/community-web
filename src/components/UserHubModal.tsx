@@ -12,6 +12,8 @@ import SettingsView from './userhub/SettingsView'
 import NotificationSettingsView from './userhub/NotificationSettingsView'
 import AppDownloadView from './userhub/AppDownloadView'
 import MyCommentsView from './userhub/MyCommentsView'
+import PollManageView from './userhub/PollManageView'
+import { fetchPollCaps } from '@/lib/polls'
 import CreditsPopup from './userhub/CreditsPopup'
 import { isCreatorEmail } from '@/lib/roles'
 import { getPostPath, selectPostsWithNo } from '@/lib/postRoute'
@@ -20,6 +22,7 @@ import {
   deleteReadNotifications,
   describeNotification,
   fetchNotifications,
+  isPollEventNotification,
   markAllNotificationsRead,
   markNotificationRead,
   resolveNotificationPath,
@@ -46,7 +49,9 @@ import {
   MessageSquare,
   CornerDownRight,
   Info,
-  Download
+  Download,
+  Trophy,
+  BarChart3
 } from 'lucide-react'
 
 type ModalView =
@@ -57,6 +62,7 @@ type ModalView =
   | 'my_posts'
   | 'liked_posts'
   | 'my_comments'
+  | 'poll_manage'
   | 'appeals'
   | 'suggestion_write'
   | 'suggestion_inbox'
@@ -132,6 +138,8 @@ export default function UserHubModal({
   // 상단 프로필 카드의 내 프로필 사진
   const [myAvatarUrl, setMyAvatarUrl] = useState<string | null>(null)
   const [creditsOpen, setCreditsOpen] = useState(false)
+  // 투표 관리 메뉴 (투표 2차 SQL 을 적용한 뒤에만 보임)
+  const [canManagePolls, setCanManagePolls] = useState(false)
 
   const [posts, setPosts] = useState<PostItem[]>([])
   const [loadingPosts, setLoadingPosts] = useState(false)
@@ -507,6 +515,7 @@ export default function UserHubModal({
             : initialView ?? 'menu'
       setCurrentView(startView)
       if (startView === 'notifications') loadNotifications()
+      fetchPollCaps().then((caps) => setCanManagePolls(caps?.canManage === true))
       if (isCreator) {
         checkFreezeStatus()
         fetchSuggestions()
@@ -613,6 +622,7 @@ export default function UserHubModal({
               {currentView === 'my_posts' && '내가 쓴 게시글'}
               {currentView === 'liked_posts' && '좋아요 누른 게시글'}
               {currentView === 'my_comments' && '내가 쓴 댓글'}
+              {currentView === 'poll_manage' && '투표 관리'}
               {currentView === 'appeals' && '관리자 전용 메시지'}
               {currentView === 'suggestion_write' && '건의사항 작성'}
               {currentView === 'suggestion_inbox' && '제작자 건의함'}
@@ -822,6 +832,27 @@ export default function UserHubModal({
                 <ChevronRight className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
               </button>
 
+              {canManagePolls && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectView('poll_manage')}
+                  className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/40 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-800 transition group text-left"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400">
+                      <BarChart3 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-bold text-zinc-900 dark:text-white">투표 관리</h3>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {isCreatorOrSuperAdmin ? '모든 투표를 찾아 마감·복제하고 결과를 내려받습니다.' : '내가 만든 투표를 찾아 마감·복제하고 결과를 내려받습니다.'}
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                </button>
+              )}
+
               {isCreatorOrSuperAdmin && (
                 <button
                   type="button"
@@ -934,6 +965,8 @@ export default function UserHubModal({
         {currentView === 'app_download' && <AppDownloadView />}
 
         {currentView === 'my_comments' && <MyCommentsView userId={userId} onNavigate={handleOpenCommentPath} />}
+
+        {currentView === 'poll_manage' && <PollManageView onNavigate={handleOpenCommentPath} />}
 
         {currentView === 'suggestion_write' && (
           <form onSubmit={handleSubmitSuggestion} className="p-5 space-y-4">
@@ -1111,6 +1144,8 @@ export default function UserHubModal({
                         <span className="mt-0.5 shrink-0">
                           {item.type === 'post_like' ? (
                             <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500/30" />
+                          ) : isPollEventNotification(item.type) ? (
+                            <Trophy className="w-3.5 h-3.5 text-amber-500" />
                           ) : item.type === 'comment_reply' ? (
                             <CornerDownRight className="w-3.5 h-3.5 text-blue-500" />
                           ) : (

@@ -24,6 +24,7 @@ import {
   buildReportOsNotification,
   buildSuggestionOsNotification,
   buildUserOsNotification,
+  isPollEventNotification,
   parseAppNotificationData,
   type AdminReportRow,
   type AppealRow,
@@ -32,7 +33,7 @@ import {
   type SuggestionRow,
   type UserNotification,
 } from '@/lib/notifications'
-import { fetchMySettings, onProfileChanged, type MySettings } from '@/lib/userProfile'
+import { fetchMySettings, onProfileChanged } from '@/lib/userProfile'
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported'
 
@@ -422,7 +423,8 @@ type NotifySettingKey =
   | 'notify_admin_report'
   | 'notify_admin_suggestion'
   | 'notify_admin_appeal'
-type NotifySettings = Pick<MySettings, NotifySettingKey>
+  | 'notify_poll_event'
+type NotifySettings = Record<NotifySettingKey, boolean>
 
 const NOTIFY_SETTING_KEYS: readonly NotifySettingKey[] = [
   'notify_post_like',
@@ -431,6 +433,7 @@ const NOTIFY_SETTING_KEYS: readonly NotifySettingKey[] = [
   'notify_admin_report',
   'notify_admin_suggestion',
   'notify_admin_appeal',
+  'notify_poll_event',
 ]
 
 const NOTIFIER_POLL_MS = 60 * 1000
@@ -470,7 +473,8 @@ const buildNotifierNotification = (
   if (kind === 'user') {
     const n = row as unknown as UserNotification
     if (n.recipient_id && n.recipient_id !== userId) return null
-    const key = `notify_${n.type}` as NotifySettingKey
+    // 이벤트 투표 시작·마감 임박은 설정 하나 (notify_poll_event)
+    const key = (isPollEventNotification(n.type) ? 'notify_poll_event' : `notify_${n.type}`) as NotifySettingKey
     if (!NOTIFY_SETTING_KEYS.includes(key) || settings[key] === false) return null
     return buildUserOsNotification(n)
   }
@@ -516,6 +520,7 @@ export const startLocalNotifier = (options: { userId: string; role: NotifierRole
     notify_admin_report: true,
     notify_admin_suggestion: true,
     notify_admin_appeal: true,
+    notify_poll_event: true,
   }
 
   // 계정 알림 설정 (개인 설정에서 바꾸면 바로 반영)

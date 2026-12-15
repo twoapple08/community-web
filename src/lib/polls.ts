@@ -71,6 +71,10 @@ export interface PollDraft {
   closed?: boolean
   /** 지금까지 참여한 사람 수 (삭제 확인창에 표시) */
   voteCount?: number
+  /** 이벤트 투표: 시작할 때와 마감 24시간 전에 회원에게 알림 (투표 2차) */
+  notify_members?: boolean
+  /** 이벤트 투표: 시작 알림을 이미 보냄 */
+  notified?: boolean
 }
 
 export interface PollCount {
@@ -98,12 +102,18 @@ export interface PollView extends PollDraft {
   counts: Record<string, PollCount> | null
   mine: { answers: PollAnswers; edited: boolean } | null
   browser_used: boolean
+  /** 복제할 수 있는지 (만든 사람, 제작자·최고관리자. 이벤트는 제작자·최고관리자만). 2차 SQL 전에는 false */
+  can_clone: boolean
+  /** 결과를 내려받을 수 있는지 (만든 사람, 제작자·최고관리자) */
+  can_export: boolean
 }
 
 export interface PollCaps {
   canEvent: boolean
   /** 사진 20장과 사진별 설명을 쓸 수 있는지 */
   canCaption: boolean
+  /** 투표 2차 (복제·투표 관리·내려받기·이벤트 알림)를 쓸 수 있는지 */
+  canManage: boolean
 }
 
 // ---------------------------------------------------------------------
@@ -144,6 +154,32 @@ export const createPoll = (kind: PollKind): PollDraft => ({
   closes_at: null,
   questions: [createQuestion()],
   style: { ...DEFAULT_POLL_STYLE },
+  // 이벤트는 기본으로 회원에게 알림 (만들기 창 [규칙] 탭에서 끌 수 있음)
+  ...(kind === 'event' && { notify_members: true }),
+})
+
+/** 복제: 질문·선택지·사진·규칙·꾸미기만 그대로, 새 id. 표·마감 시간·알림 기록은 가져오지 않음 */
+export const clonePoll = (source: PollDraft): PollDraft => ({
+  id: newPollId(),
+  kind: source.kind,
+  multiple: source.multiple,
+  anonymous: source.anonymous,
+  hide_results: source.hide_results,
+  allow_change: source.allow_change,
+  allow_guest: source.allow_guest,
+  closes_at: null,
+  questions: source.questions.map((q) => ({
+    id: newPollId(),
+    html: q.html,
+    options: q.options.map((o) => ({
+      id: newPollId(),
+      html: o.html,
+      images: [...o.images],
+      ...(o.captions && Object.keys(o.captions).length > 0 && { captions: { ...o.captions } }),
+    })),
+  })),
+  style: { ...source.style },
+  ...(source.kind === 'event' && { notify_members: source.notify_members !== false }),
 })
 
 const oneOf = <T extends string>(value: unknown, list: readonly T[], fallback: T): T =>
@@ -207,6 +243,7 @@ const normalizeDraft = (raw: unknown): PollDraft | null => {
     locked: p.locked === true,
     closed: p.closed === true,
     voteCount: Number(p.voteCount) || 0,
+    ...(p.kind === 'event' && { notify_members: p.notify_members === true, notified: p.notified === true }),
   }
 }
 
@@ -233,6 +270,8 @@ const normalizeView = (raw: unknown): PollView | null => {
     counts: p.counts ? (p.counts as Record<string, PollCount>) : null,
     mine: mine ? { answers: asObject(mine.answers) as PollAnswers, edited: mine.edited === true } : null,
     browser_used: p.browser_used === true,
+    can_clone: p.can_clone === true,
+    can_export: p.can_export === true,
   }
 }
 
@@ -251,6 +290,7 @@ export const viewToDraft = (v: PollView): PollDraft => ({
   locked: v.locked,
   closed: v.closed,
   voteCount: v.members + v.guests,
+  ...(v.kind === 'event' && { notify_members: v.notify_members === true, notified: v.notified === true }),
 })
 
 /** 만드는 중인 투표 → 미리보기용 (아직 표가 없는 상태) */
@@ -267,6 +307,8 @@ export const draftToPreview = (d: PollDraft): PollView => ({
   counts: d.hide_results ? null : {},
   mine: null,
   browser_used: false,
+  can_clone: false,
+  can_export: false,
 })
 
 /** 만들기 창에서 입력한 내용 확인. 문제가 없으면 null */
@@ -362,6 +404,7 @@ export const fetchPollCaps = async (): Promise<PollCaps | null> => {
   const result = await callRpc('sfa_poll_caps', {}, (data) => ({
     canEvent: asObject(data).can_event === true,
     canCaption: Number(asObject(data).version) >= 2,
+    canManage: Number(asObject(data).version) >= 3,
   }))
   return result.ok ? result.data : null
 }
@@ -412,6 +455,8 @@ const toPayload = (d: PollDraft) => ({
   closes_at: d.closes_at,
   questions: d.questions,
   style: d.style,
+  // 2차 SQL 전에는 서버가 무시함
+  notify_members: d.kind === 'event' && d.notify_members === true,
 })
 
 /** 글과 투표를 한 번에 저장 (postId 가 null 이면 새 글). 같은 요청을 다시 보내도 글은 하나만 생김 */
@@ -440,4 +485,177 @@ export const localInputToIso = (value: string): string | null => {
   if (!value) return null
   const d = new Date(value)
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
+// ---------------------------------------------------------------------
+// 투표 2차: 투표 관리 목록 / 결과 내려받기
+// ---------------------------------------------------------------------
+export type PollListStatus = 'open' | 'closed'
+export type PollListScope = 'mine' | 'all'
+
+export interface PollListItem {
+  id: string
+  kind: PollKind
+  post_id: number
+  post_no: number | null
+  feed_type: string | null
+  /** 글 제목 */
+  title: string
+  /** 첫 질문 (서식 HTML) */
+  question_html: string
+  question_count: number
+  closes_at: string | null
+  closed_at: string | null
+  created_at: string
+  anonymous: boolean
+  hide_results: boolean
+  participants: number
+  mine: boolean
+  can_manage: boolean
+  can_export: boolean
+  can_clone: boolean
+}
+
+export interface PollListPage {
+  items: PollListItem[]
+  hasMore: boolean
+  /** 제작자·최고관리자 ([전체] 를 볼 수 있음) */
+  canAll: boolean
+}
+
+export const POLL_LIST_PAGE = 20
+
+export const fetchPollList = (status: PollListStatus, scope: PollListScope, query: string, offset: number) =>
+  callRpc('sfa_list_polls', { p_status: status, p_scope: scope, p_query: query.trim() || null, p_offset: offset }, (data): PollListPage => {
+    const d = asObject(data)
+    const items = asArray(d.items).map((entry): PollListItem => {
+      const o = asObject(entry)
+      return {
+        id: asText(o.id),
+        kind: o.kind === 'event' ? 'event' : 'normal',
+        post_id: Number(o.post_id),
+        post_no: o.post_no === null || o.post_no === undefined || o.post_no === '' ? null : Number(o.post_no),
+        feed_type: asText(o.feed_type) || null,
+        title: asText(o.title),
+        question_html: asText(o.question_html),
+        question_count: Number(o.question_count) || 1,
+        closes_at: asText(o.closes_at) || null,
+        closed_at: asText(o.closed_at) || null,
+        created_at: asText(o.created_at),
+        anonymous: o.anonymous === true,
+        hide_results: o.hide_results === true,
+        participants: Number(o.participants) || 0,
+        mine: o.mine === true,
+        can_manage: o.can_manage === true,
+        can_export: o.can_export === true,
+        can_clone: o.can_clone === true,
+      }
+    })
+    return { items, hasMore: d.has_more === true, canAll: d.can_all === true }
+  })
+
+export interface PollExportBallot {
+  nickname: string | null
+  /** member: 회원 / withdrawn: 탈퇴한 회원 / guest: 비로그인 */
+  state: 'member' | 'withdrawn' | 'guest'
+  answers: PollAnswers
+  edited: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface PollExport {
+  poll: PollDraft & { closed_at: string | null; closed: boolean; created_at: string }
+  post: { id: number; title: string; feed_type: string | null; post_no: number | null }
+  members: number
+  guests: number
+  counts: Record<string, PollCount>
+  /** 익명 투표는 null (누가 골랐는지 서버가 보내지 않음) */
+  ballots: PollExportBallot[] | null
+  exported_at: string
+}
+
+export const fetchPollExport = (pollId: string) =>
+  callRpc('sfa_poll_export', { p_poll_id: pollId }, (data): PollExport => {
+    const d = asObject(data)
+    const raw = asObject(d.poll)
+    const draft = normalizeDraft(raw)
+    if (!draft) throw new Error('invalid poll')
+    const post = asObject(d.post)
+    return {
+      poll: { ...draft, closed_at: asText(raw.closed_at) || null, closed: raw.closed === true, created_at: asText(raw.created_at) },
+      post: {
+        id: Number(post.id),
+        title: asText(post.title),
+        feed_type: asText(post.feed_type) || null,
+        post_no: post.post_no === null || post.post_no === undefined || post.post_no === '' ? null : Number(post.post_no),
+      },
+      members: Number(d.members) || 0,
+      guests: Number(d.guests) || 0,
+      counts: asObject(d.counts) as Record<string, PollCount>,
+      ballots: Array.isArray(d.ballots)
+        ? d.ballots.map((entry) => {
+            const b = asObject(entry)
+            return {
+              nickname: asText(b.nickname) || null,
+              state: b.state === 'guest' ? 'guest' : b.state === 'withdrawn' ? 'withdrawn' : 'member',
+              answers: asObject(b.answers) as PollAnswers,
+              edited: asArray(b.edited).filter((x): x is string => typeof x === 'string'),
+              created_at: asText(b.created_at),
+              updated_at: asText(b.updated_at),
+            }
+          })
+        : null,
+      exported_at: asText(d.exported_at),
+    }
+  })
+
+// ---------------------------------------------------------------------
+// 글쓰기 화면으로 넘기는 내용 (복제한 투표 / 결과 이미지를 넣은 새 글)
+// - 주소에 담기에는 길어서 이 탭의 sessionStorage 에 잠깐 두고, 글쓰기 화면이 한 번 읽고 지움
+// ---------------------------------------------------------------------
+export interface WritePrefill {
+  feed?: 'community' | 'clan'
+  /** 만들기 창을 이 투표로 바로 엶 (복제) */
+  poll?: PollDraft
+  /** 본문 (결과 이미지 등) */
+  html?: string
+}
+
+const PREFILL_KEY = 'sfa_write_prefill'
+
+export const setWritePrefill = (prefill: WritePrefill): boolean => {
+  try {
+    sessionStorage.setItem(PREFILL_KEY, JSON.stringify({ ...prefill, at: Date.now() }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const takeWritePrefill = (): WritePrefill | null => {
+  try {
+    const raw = sessionStorage.getItem(PREFILL_KEY)
+    sessionStorage.removeItem(PREFILL_KEY)
+    if (!raw) return null
+    const p = asObject(JSON.parse(raw))
+    // 10분이 지난 것은 버림 (예전에 열다 만 것이 갑자기 나타나지 않게)
+    if (!(Number(p.at) > Date.now() - 10 * 60 * 1000)) return null
+    const poll = p.poll ? normalizeDraft(p.poll) : null
+    return {
+      feed: p.feed === 'clan' ? 'clan' : p.feed === 'community' ? 'community' : undefined,
+      ...(poll && { poll }),
+      ...(typeof p.html === 'string' && p.html && { html: p.html }),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 지금 보고 있는 글의 피드와 주소 (/community/123, /clan/45). 글 화면이 아니면 null */
+export const currentPostLocation = (): { feed: 'community' | 'clan'; url: string } | null => {
+  if (typeof window === 'undefined') return null
+  const m = window.location.pathname.match(/^\/(community|clan)\/(\d+)\/?$/)
+  if (!m) return null
+  return { feed: m[1] as 'community' | 'clan', url: `${window.location.origin}/${m[1]}/${m[2]}` }
 }

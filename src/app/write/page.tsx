@@ -10,7 +10,7 @@ import { Send, ArrowLeft, Check, EyeOff, Save, FileDown, Clock, Trash2, ShieldAl
 import Link from 'next/link'
 import { isCreatorEmail } from '@/lib/roles'
 import { invalidateFeedCache } from '@/lib/feedStore'
-import { normalizeDrafts, pollIdsInContent, preparePolls, savePostWithPolls, type PollDraft } from '@/lib/polls'
+import { normalizeDrafts, pollIdsInContent, preparePolls, savePostWithPolls, takeWritePrefill, type PollDraft } from '@/lib/polls'
 import { clearPollAutosave, loadPollAutosave, savePollAutosave, type PollAutosave } from '@/lib/pollAutosave'
 
 const AVAILABLE_TAGS = ['초급', '중급', '고급', '막고라', '클랜전', '제작 중심', '친목 중심'] as const;
@@ -103,6 +103,15 @@ function WriteContent() {
 
         checkExistingDraft(uid)
         setAutosaved(loadPollAutosave(uid))
+
+        // 투표 [복제] (만들기 창을 복사본으로 엶) / 결과 공유 [새 글로 쓰기] (결과 이미지를 넣은 본문)
+        const prefill = takeWritePrefill()
+        if (prefill) {
+          if (prefill.feed) setFeedType(prefill.feed)
+          if (prefill.html) setContent(prefill.html)
+          if (prefill.poll) setPendingPoll(prefill.poll)
+          setEditorKey((prev) => prev + 1)
+        }
       }
     })
   }, [router])

@@ -70,13 +70,15 @@ interface PollBuilderProps {
   maxQuestions: number
   /** 사진 20장·사진별 설명을 쓸 수 있는지 (SQL 적용 여부) */
   canCaption: boolean
+  /** 이벤트 투표 [회원에게 알리기] 를 쓸 수 있는지 (투표 2차 SQL 적용 여부) */
+  canNotify?: boolean
   /** 입력할 때마다 (자동 임시 저장용) */
   onDraftChange?: (draft: PollDraft) => void
   onSave: (draft: PollDraft) => void
   onClose: () => void
 }
 
-export default function PollBuilder({ initial, isNew, maxQuestions, canCaption, onDraftChange, onSave, onClose }: PollBuilderProps) {
+export default function PollBuilder({ initial, isNew, maxQuestions, canCaption, canNotify = false, onDraftChange, onSave, onClose }: PollBuilderProps) {
   const [draft, setDraft] = useState(initial)
   const maxImages = canCaption ? POLL_LIMITS.maxImages : POLL_LIMITS.maxImagesOld
   const locked = Boolean(draft.locked || draft.closed)
@@ -291,6 +293,21 @@ export default function PollBuilder({ initial, isNew, maxQuestions, canCaption, 
                     onChange={(allow_guest) => patch({ allow_guest })}
                   />
                 </fieldset>
+                {/* 알림은 투표가 시작된 뒤에도 켜고 끌 수 있음 (마감된 투표는 제외) */}
+                {draft.kind === 'event' && canNotify && !draft.closed && (
+                  <div className="border-t border-zinc-200 dark:border-zinc-800">
+                    <RuleSwitch
+                      label="회원에게 알리기"
+                      desc={
+                        draft.notified
+                          ? '시작 알림은 이미 보냈습니다. 끄면 마감 24시간 전 알림을 보내지 않습니다.'
+                          : '글을 올리면 모든 회원에게 알림을 한 번 보내고, 마감 24시간 전에 아직 참여하지 않은 회원에게 한 번 더 보냅니다. (마감 시간이 없거나 하루가 안 되면 마감 전 알림은 없음)'
+                      }
+                      checked={draft.notify_members === true}
+                      onChange={(notify_members) => patch({ notify_members })}
+                    />
+                  </div>
+                )}
               </div>
             )}
 

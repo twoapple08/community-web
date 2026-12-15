@@ -22,6 +22,7 @@ type NotifyKey =
   | 'notify_admin_report'
   | 'notify_admin_appeal'
   | 'notify_admin_suggestion'
+  | 'notify_poll_event'
 
 const CLOSE_OPTIONS: { value: CloseBehavior; label: string; description: string }[] = [
   { value: 'ask', label: '매번 묻기', description: '닫기(X)를 누를 때마다 완전히 닫을지, 트레이로 내릴지 물어봅니다.' },
@@ -192,6 +193,16 @@ export default function NotificationSettingsView({ userId, isCreator, isCreatorO
               disabled={savingKeys.includes('notify_comment_reply')}
               onChange={(next) => handleToggle('notify_comment_reply', next)}
             />
+            {/* 투표 2차 SQL 을 적용하기 전에는 설정 칸이 없어 숨김 */}
+            {settings.notify_poll_event !== null && (
+              <ToggleRow
+                label="이벤트 투표 알림"
+                description="이벤트 투표 시작, 참여하지 않은 이벤트 투표의 마감 24시간 전"
+                checked={settings.notify_poll_event}
+                disabled={savingKeys.includes('notify_poll_event')}
+                onChange={(next) => handleToggle('notify_poll_event', next)}
+              />
+            )}
           </Section>
 
           {isCreatorOrSuperAdmin && (

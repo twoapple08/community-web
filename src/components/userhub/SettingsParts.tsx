@@ -31,6 +31,7 @@ export const defaultSettings = (userId: string): MySettings => ({
   notify_admin_report: true,
   notify_admin_suggestion: true,
   notify_admin_appeal: true,
+  notify_poll_event: null,
 })
 
 /** 섹션 묶음 (작은 제목 + 둥근 회색 상자) */

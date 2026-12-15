@@ -78,6 +78,8 @@ export interface MySettings extends PublicProfile {
   notify_admin_suggestion: boolean
   /** 관리자 알림 (앱 OS 알림): 블랙리스트 이의제기 – 제작자/최고관리자 */
   notify_admin_appeal: boolean
+  /** 이벤트 투표 알림 (앱 OS 알림): 시작·마감 임박. null = 설정 칸이 아직 없음 (투표 2차 SQL 미적용) */
+  notify_poll_event: boolean | null
 }
 
 export interface ProfileStats {
@@ -93,6 +95,7 @@ export interface ProfileStats {
 const EXTENDED_PUBLIC_COLUMNS = 'id, nickname, avatar_url, bio, show_like_count, show_comment_count'
 const SETTINGS_COLUMNS = `${EXTENDED_PUBLIC_COLUMNS}, notify_post_like, notify_post_comment, notify_comment_reply`
 const ADMIN_NOTIFY_COLUMNS = 'notify_admin_report, notify_admin_suggestion, notify_admin_appeal'
+const POLL_NOTIFY_COLUMNS = 'notify_poll_event'
 
 type RawProfile = Partial<MySettings> & { id: string; nickname?: string | null }
 
@@ -174,8 +177,16 @@ export const fetchProfileStats = async (userId: string): Promise<ProfileStats | 
 // 내 설정
 // ---------------------------------------------------------------------
 export const fetchMySettings = async (userId: string): Promise<MySettings | null> => {
-  // 관리자 알림 컬럼(2026-10-10 SQL)이 아직 없으면 그 컬럼만 빼고 다시 조회 → 나머지 설정은 그대로 보임
-  let extended = await supabase.from('profiles').select(`${SETTINGS_COLUMNS}, ${ADMIN_NOTIFY_COLUMNS}`).eq('id', userId).maybeSingle()
+  // 새 컬럼(이벤트 투표 알림 2026-12-15, 관리자 알림 2026-10-10)이 아직 없으면 그 컬럼만 빼고 다시 조회 → 나머지 설정은 그대로 보임
+  let extended = await supabase
+    .from('profiles')
+    .select(`${SETTINGS_COLUMNS}, ${ADMIN_NOTIFY_COLUMNS}, ${POLL_NOTIFY_COLUMNS}`)
+    .eq('id', userId)
+    .maybeSingle()
+  const hasPollColumn = !extended.error
+  if (extended.error) {
+    extended = await supabase.from('profiles').select(`${SETTINGS_COLUMNS}, ${ADMIN_NOTIFY_COLUMNS}`).eq('id', userId).maybeSingle()
+  }
   if (extended.error) {
     extended = await supabase.from('profiles').select(SETTINGS_COLUMNS).eq('id', userId).maybeSingle()
   }
@@ -190,6 +201,7 @@ export const fetchMySettings = async (userId: string): Promise<MySettings | null
       notify_admin_report: row.notify_admin_report !== false,
       notify_admin_suggestion: row.notify_admin_suggestion !== false,
       notify_admin_appeal: row.notify_admin_appeal !== false,
+      notify_poll_event: hasPollColumn ? row.notify_poll_event !== false : null,
     }
   }
   const basic = await supabase.from('profiles').select('id, nickname').eq('id', userId).maybeSingle()
@@ -202,6 +214,7 @@ export const fetchMySettings = async (userId: string): Promise<MySettings | null
     notify_admin_report: true,
     notify_admin_suggestion: true,
     notify_admin_appeal: true,
+    notify_poll_event: null,
   }
 }
 
@@ -218,6 +231,7 @@ export type SettingsPatch = Partial<
     | 'notify_admin_report'
     | 'notify_admin_suggestion'
     | 'notify_admin_appeal'
+    | 'notify_poll_event'
   >
 >
 
