@@ -107,6 +107,7 @@ supabase/
   sfaclan_update_2026-10-10_app.sql     앱 알림·푸시·앱 다운로드 버킷 (여러 번 실행해도 안전, 8번 참고)
   sfaclan_update_2026-11-10_r2_media.sql    (1회용) 글 속 사진 주소를 R2 로 바꿈 (5-1번)
   sfaclan_update_2026-11-10_r2_cleanup.sql  안 쓰는 R2 파일 정리용 함수 (여러 번 실행해도 안전)
+  sfaclan_update_2026-12-13_media_to_r2.sql (1회용, 적용됨) 남은 Supabase 주소를 R2 로 바꿈 + 정리용 함수 (5-1번)
   sfaclan_update_2026-12-13_polls.sql       게시글 투표 (여러 번 실행해도 안전, 5-2번. 적용은 scripts/codespaces-apply-polls-sql.sh 한 줄)
   functions/send-push/index.ts          FCM 푸시 발송 Edge Function (import 없는 한 파일. codespaces-setup-push.sh 가 배포, 대시보드 붙여넣기도 가능)
 apps/                            앱 껍데기 (사이트 빌드·타입검사·린트와 분리됨, tsconfig/eslint 에서 제외)
@@ -114,7 +115,7 @@ apps/                            앱 껍데기 (사이트 빌드·타입검사·
   android/         Capacitor 8 안드로이드 앱 (README.md 참고), scripts/codespaces-setup-*.sh = Codespaces 한 줄 설정 스크립트
   windows/         Tauri 2 윈도우 앱, NSIS 설치 프로그램 (README.md 참고)
 .github/workflows/app-android.yml, app-windows.yml   앱 빌드 (push = 확인용 빌드, 수동 실행 = 서명·업로드)
-.github/workflows/migrate-storage-to-r2.yml, r2-cleanup-unused.yml   R2 이전·정리 (수동 실행, 코드는 scripts/)
+.github/workflows/migrate-storage-to-r2.yml, r2-cleanup-unused.yml   R2 이전·정리 (수동 실행, 코드는 scripts/. migrate 의 cleanup 입력 = Supabase 원본 정리 preview/delete)
 deploy_sfaclan_update.sh         빌드 검사 후 main 배포 스크립트
 ```
 루트의 수많은 fix_*.sh, update_*.sh, project_codebase.txt 는 과거 기록이며 현재 동작에 쓰이지 않는다.
@@ -214,11 +215,15 @@ deploy_sfaclan_update.sh         빌드 검사 후 main 배포 스크립트
 - 업로드: 브라우저가 /api/upload-url 에서 10분짜리 일회용 주소를 받아 R2 로 직접 전송. R2 미설정·실패 시 자동으로 Supabase Storage 에 올림 (src/lib/mediaUpload.ts).
   - 로그인 회원만 가능. 제한: 게시글 사진 20MB, 댓글 사진 10MB, 동영상 50MB. SVG 불가. 종류·크기·캐시 설정까지 서명에 포함.
   - R2 안의 폴더 이름 = 예전 Supabase 버킷 이름 (posts, post-images, post-videos, comment-images). 파일 이름이 매번 무작위라 브라우저 캐시 1년.
-- 기존 파일 이전: Actions "Storage → R2 이전" 2026-11-10 실행 성공. 그다음 r2_media.sql 로 글 속 주소를 바꾸는 순서이며, 이 SQL 의 적용 여부는 **미확인**
-  (SQL 의 [1단계] 미리보기를 실행해서 아무것도 안 나오면 적용된 것).
+- 기존 파일 이전: Actions "Storage → R2 이전" 2026-11-10 실행 성공. 2026-12-13 다시 실행해서 빠져 있던 17개 복사 (글 3개의 사진이 Supabase 에만 있었음).
+  2026-12-15 media_to_r2.sql 적용: 글 속에 남은 Supabase 주소 16개 → 0개. 글에 들어 있는 R2 주소 960개 모두 열림 확인.
 - 미사용 파일 정리: r2_cleanup.sql 을 한 번 실행한 뒤 Actions "R2 미사용 파일 정리" → preview(목록만) → move(trash/ 로 이동) / restore(되돌리기).
   올린 지 3일 안 된 파일은 제외. 2026-12-13 까지 실행 기록 없음. trash/ 자동 삭제는 R2 수명 주기 규칙(30일 권장)을 따로 설정해야 한다.
-- 예전 Supabase Storage 원본은 주소 변경이 확인되기 전에 지우지 않는다.
+- Supabase Storage 원본 정리 (2026-12-15 완료): Supabase 무료 요금제 저장 용량 1GB 초과(109%)라서 posts, post-videos, comment-images 원본 1469개(1047MB)를 지움.
+  지우기 전에 PC D:\sfa-cum\supabase-storage-backup-2026-12-15 에 전부 내려받음 (크기 확인, 목록.json 포함, 저장소 밖).
+  도구: scripts/supabase-storage-cleanup.mjs, Actions "Storage → R2 이전" 의 cleanup 입력 (preview = 목록만, delete = 삭제).
+  R2 에 같은 크기로 있고, DB 에서 Supabase 주소로 쓰지 않고(sfa_supabase_media_keys_in_use), 3일 넘은 파일만 지움. avatars·app-releases·app-signing-backup 은 건드리지 않음.
+  R2 업로드 실패 시 Supabase 로 올리는 예비 경로가 있으므로, 용량이 다시 차면 같은 순서(이전 → 주소 변경 SQL → preview → delete)로 정리.
 
 ## 5-2. 게시글 투표 (1차, 2026-12-13)
 사용자와 확정한 내용은 docs/intent/post-poll.md. **2차를 시작할 때는 자세한 계획을 다시 보여 주고 승인받는다.**
@@ -312,7 +317,7 @@ Codespaces 터미널에서 한 줄로 실행하는 스크립트 2개로 처리�
    `cd /workspaces/community-web && bash <(git fetch -q origin ccr-d081b1c2-9mjot4 && git show origin/ccr-d081b1c2-9mjot4:apps/android/scripts/codespaces-setup-push.sh)`
 - Supabase 액세스 토큰: https://supabase.com/dashboard/account/tokens → Generate new token (설정 후 지워도 됨).
 - 로그인 복귀 주소: Supabase → Authentication → URL Configuration → Redirect URLs 에 `sfaclan://auth-callback` (등록 여부는 실기기 로그인으로 확인. 앱 로그인이 사이트로 돌아가 버리면 이것부터 확인).
-- Supabase 는 Pro 요금제 (무료 한도 초과로 업그레이드함).
+- Supabase 는 무료(FREE) 요금제 (2026-12 기준. 예전 Pro 에서 내림). 저장 용량 1GB 한도 주의 (5-1번).
 - 서명 인증서: CN=SFAClan, SHA-256 3170a94411a58cdf9ed877d75b565df2382ecad62cf18c69a80d7a51164e2234 (공개 정보, 빌드 로그와 비교용).
 - 새 앱 파일 올리기: GitHub → Actions → "앱 빌드 (안드로이드)" / "앱 빌드 (윈도우)" → Run workflow (branch main, upload 체크).
   앱 화면은 실서버를 띄우므로 사이트만 바뀐 경우 다시 빌드할 필요 없음.
@@ -366,7 +371,7 @@ Codespaces 터미널에서 한 줄로 실행하는 스크립트 2개로 처리�
 ## 11. 남은 일 / 아이디어
 - **실기기 점검(9번) 결과 반영.**
 - 게시글 투표: 실기기 확인, 그다음 2차 (5-2번).
-- R2: 글 속 주소 변경 SQL 적용 여부 확인, 미사용 파일 정리 (5-1번).
+- R2: 미사용 파일 정리 (5-1번, r2-cleanup-unused).
 - 고해상도 로고로 앱 아이콘 다시 만들기 (8번 '아이콘' 참고).
 - (나중에) 일반 브라우저 웹 푸시: 같은 서버 구조(push_tokens platform 'web', sfa_push_build) 재사용 가능. 지금은 하지 않기로 함.
 - (선택) 사이트가 최신 앱 버전을 알려 주고 오래된 앱이면 "새 버전 받기" 안내 (latest.json 의 version/build 활용).
